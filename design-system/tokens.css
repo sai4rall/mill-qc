@@ -1,0 +1,92 @@
+/*
+ * PAFPL UI — design tokens
+ * ------------------------------------------------------------------
+ * The single source of truth for colour, type, spacing, shape, depth and motion.
+ * Components (components.css) and applications only ever use the SEMANTIC tokens
+ * (--pf-surface, --pf-ink, --pf-primary …). A theme (themes/*.css) changes the look
+ * of a whole product by redefining those tokens — no component CSS changes.
+ *
+ * Naming:  --pf-<role>[-<variant>]      e.g. --pf-primary, --pf-primary-soft, --pf-ink-muted
+ */
+
+:root {
+  /* ---- Brand palette (from the Pattabhi Agro Foods logo). Not used directly by components. ---- */
+  --pf-brand-green-900: #0d3b1e;
+  --pf-brand-green-800: #124d27;
+  --pf-brand-green-700: #176232;
+  --pf-brand-green-600: #1f7a3a;
+  --pf-brand-green-500: #2f9a4c;
+  --pf-brand-green-300: #8fd19e;
+  --pf-brand-green-100: #e2f3e5;
+  --pf-brand-gold-600: #b97d06;
+  --pf-brand-gold-500: #e0a21b;
+  --pf-brand-gold-300: #f6cf5f;
+  --pf-brand-gold-100: #fbf0cf;
+  --pf-brand-sun-500: #f08a24;
+  --pf-brand-sky-600: #1f6fb0;
+  --pf-brand-sky-500: #2f8fd6;
+  --pf-brand-sky-100: #e1eef9;
+
+  /* ---- Type ---- */
+  /* Latin faces first; Telugu and Devanagari text falls through to the Noto faces (loaded only when such text appears). */
+  --pf-font-body: "Inter Variable", "Inter", "Noto Sans Telugu Variable", "Noto Sans Devanagari Variable", "Noto Sans Telugu", "Noto Sans Devanagari", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --pf-font-display: "Fraunces Variable", "Fraunces", "Noto Serif Telugu Variable", "Noto Serif Devanagari Variable", "Noto Serif Telugu", "Noto Serif Devanagari", Georgia, serif;
+  --pf-font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  /* Font used for figures in tables and grids (a theme may switch it to the mono face). */
+  --pf-font-numeric: var(--pf-font-body);
+
+  --pf-text-xs: 0.75rem;     /* 12 */
+  --pf-text-sm: 0.8125rem;   /* 13 */
+  --pf-text-md: 0.9375rem;   /* 15 — body */
+  --pf-text-lg: 1.0625rem;   /* 17 */
+  --pf-text-xl: 1.375rem;    /* 22 */
+  --pf-text-2xl: 1.75rem;    /* 28 */
+  --pf-text-3xl: 2.375rem;   /* 38 */
+  --pf-leading-tight: 1.15;
+  --pf-leading-normal: 1.5;
+  --pf-tracking-label: 0.06em;  /* small upper-case labels */
+
+  /* ---- Space (4 px grid) ---- */
+  --pf-space-1: 0.25rem;
+  --pf-space-2: 0.5rem;
+  --pf-space-3: 0.75rem;
+  --pf-space-4: 1rem;
+  --pf-space-5: 1.25rem;
+  --pf-space-6: 1.5rem;
+  --pf-space-8: 2rem;
+  --pf-space-10: 2.5rem;
+  --pf-space-12: 3rem;
+
+  /* ---- Density: themes scale control and cell heights with these ---- */
+  --pf-control-h: 2.5rem;        /* buttons, inputs */
+  --pf-control-h-sm: 2rem;
+  --pf-cell-h: 2.375rem;         /* data-entry grid cells */
+  --pf-card-pad: var(--pf-space-5);
+
+  /* ---- Shape ---- */
+  --pf-radius-sm: 6px;
+  --pf-radius-md: 10px;
+  --pf-radius-lg: 16px;
+  --pf-radius-pill: 999px;
+
+  /* ---- Motion ---- */
+  --pf-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --pf-fast: 120ms;
+  --pf-base: 200ms;
+  --pf-slow: 360ms;
+
+  /* ---- Layers ---- */
+  --pf-z-sticky: 10;
+  --pf-z-nav: 30;
+  --pf-z-overlay: 50;
+  --pf-z-toast: 60;
+
+  /* ---- Layout ---- */
+  --pf-sidebar-w: 16.5rem;
+  --pf-topbar-h: 3.75rem;
+  --pf-content-max: 92rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --pf-fast: 0ms; --pf-base: 0ms; --pf-slow: 0ms; }
+}

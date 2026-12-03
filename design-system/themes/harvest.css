@@ -1,0 +1,117 @@
+/*
+ * Theme: HARVEST (light)
+ * Warm paper, deep paddy green, grain gold. Soft cards, serif headings, side navigation.
+ * This is also the default when no data-theme is set.
+ */
+:root,
+[data-theme="harvest"] {
+  color-scheme: light;
+
+  /* Canvas and surfaces */
+  --pf-bg: #f4f3ee;
+  --pf-bg-accent: none;
+  --pf-surface: #ffffff;
+  --pf-surface-2: #f7f6f1;        /* table heads, wells */
+  --pf-surface-3: #ebe8dd;        /* pressed, tracks */
+  --pf-overlay: rgb(20 40 26 / 0.45);
+
+  /* Text */
+  --pf-ink: #1f2421;
+  --pf-ink-muted: #5d6661;
+  --pf-ink-faint: #8b938e;
+  --pf-ink-inverse: #ffffff;
+
+  /* Lines */
+  --pf-line: #dcdcd2;
+  --pf-line-soft: #ecebe4;
+  --pf-line-strong: #c3c9c4;
+  --pf-table-head-bg: #f4f2ea;
+  --pf-row-hover: #eef6ef;
+
+  /* Brand roles */
+  --pf-primary: var(--pf-brand-green-600);
+  --pf-primary-hover: var(--pf-brand-green-700);
+  --pf-primary-ink: #ffffff;
+  --pf-primary-soft: var(--pf-brand-green-100);
+  --pf-primary-soft-ink: var(--pf-brand-green-800);
+  --pf-accent: var(--pf-brand-gold-500);
+  --pf-accent-ink: #3b2a00;
+  --pf-accent-soft: var(--pf-brand-gold-100);
+  --pf-accent-soft-ink: #6b4a00;
+  --pf-info: var(--pf-brand-sky-600);
+  --pf-info-soft: var(--pf-brand-sky-100);
+  --pf-info-soft-ink: #124a78;
+
+  /* Status */
+  --pf-ok: #1f7a3a;
+  --pf-ok-soft: #e2f3e5;
+  --pf-ok-soft-ink: #124d27;
+  --pf-warn: #b97d06;
+  --pf-warn-soft: #fbf0cf;
+  --pf-warn-soft-ink: #6b4a00;
+  --pf-danger: #9f3b2e;
+  --pf-danger-hover: #852f24;
+  --pf-danger-soft: #f7e4de;
+  --pf-danger-soft-ink: #782b21;
+
+  /* Out-of-limit reading: red, on screen, in print and in Excel (Figma). */
+  --pf-flag-bg: #f7e4de;
+  --pf-flag-ink: #782b21;
+  --pf-flag-mark: #9f3b2e;
+  --pf-flag-solid: #9f3b2e;
+
+  /* Focus */
+  --pf-focus: #1f6fb0;
+  --pf-focus-ring: 0 0 0 3px rgb(31 111 176 / 0.28);
+
+  /* Depth */
+  --pf-shadow-1: 0 1px 2px rgb(40 50 30 / 0.06), 0 1px 1px rgb(40 50 30 / 0.04);
+  --pf-shadow-2: 0 6px 20px -6px rgb(40 50 30 / 0.16), 0 2px 6px rgb(40 50 30 / 0.06);
+  --pf-shadow-3: 0 24px 60px -16px rgb(20 40 26 / 0.32), 0 6px 16px rgb(20 40 26 / 0.10);
+
+  /* Navigation (the green side rail) */
+  --pf-nav-bg: linear-gradient(145deg, #17602f 4%, #0f4423 55%, #0b351b 96%);
+  --pf-nav-ink: #e9f5ea;
+  --pf-nav-ink-muted: #a9cdb0;
+  --pf-nav-link-ink: #cfe3d3;
+  --pf-nav-active-bg: rgb(255 255 255 / 0.14);
+  --pf-nav-active-ink: #ffffff;
+  --pf-nav-accent: var(--pf-brand-gold-300);
+  --pf-nav-marker: transparent;
+  --pf-nav-line: rgb(255 255 255 / 0.12);
+
+  /* Charts: categorical series (lines / mills), in this fixed order. Validated for colour-blind separation
+     (dataviz validate_palette: adjacent CVD ΔE ≥ 18, ≥ 3:1 on the surface). Re-validate before changing. */
+  --pf-chart-1: #1f7a3a;
+  --pf-chart-2: #1f6fb0;
+  --pf-chart-3: #b97d06;
+  --pf-chart-4: #6d4fa3;
+  --pf-chart-5: #b4452f;
+  --pf-chart-grid: #e6e5dd;
+  --pf-chart-band: rgb(31 122 58 / 0.10);
+
+  /* Character */
+  --pf-font-heading: var(--pf-font-body);
+  --pf-font-code: var(--pf-font-body);
+  --pf-heading-weight: 600;
+  --pf-heading-tracking: -0.005em;
+  --pf-font-numeric: var(--pf-font-body);
+  --pf-radius-card: 14px;
+  --pf-radius-control: var(--pf-radius-md);
+  --pf-card-border: 1px solid var(--pf-line);
+  --pf-card-shadow: none;
+  --pf-card-pad: 1.125rem;
+  --pf-card-header-rule: 0;
+  --pf-stat-unit-size: 2.25rem;
+
+  /* Small details that give the theme its voice */
+  --pf-link: #1b6b34;
+  --pf-font-stat: var(--pf-font-body);          /* big figures: always the sans, proportional digits */
+  --pf-stat-glow: none;
+  --pf-font-label: var(--pf-font-body);         /* small upper-case labels */
+  --pf-eyebrow-color: #8a5a00;
+  --pf-seg-active-bg: var(--pf-surface);
+  --pf-seg-active-ink: var(--pf-ink);
+  --pf-toast-bg: #1f2421;
+  --pf-toast-ink: #ffffff;
+}

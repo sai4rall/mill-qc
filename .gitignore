@@ -1,0 +1,15 @@
+# This repository holds ONLY the web frontend and the CSS kit it is built with.
+# Everything else in this folder (backend, designs, Figma exports, audit files, credentials, AI/editor context)
+# is deliberately kept out: ignore everything, then allow just these.
+/*
+!/.gitignore
+!/frontend/
+!/design-system/
+
+# Never commit, wherever they are
+node_modules/
+dist/
+.DS_Store
+*.local
+.env
+.env.*

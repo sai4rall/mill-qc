@@ -1,0 +1,35 @@
+/*
+ * Stylesheet entry. Tailwind supplies layout utilities; the PAFPL UI kit (../design-system) supplies the look.
+ * The kit is placed in cascade layers so a utility class can still override a component when needed.
+ */
+@import "tailwindcss";
+@import "../../../design-system/tokens.css" layer(theme);
+@import "../../../design-system/themes/harvest.css" layer(theme);
+@import "../../../design-system/base.css" layer(base);
+@import "../../../design-system/components.css" layer(components);
+@import "./app.css" layer(components);
+
+/* Tailwind utilities that speak the kit's tokens: bg-surface, text-ink-muted, border-line … */
+@theme inline {
+  --font-sans: var(--pf-font-body);
+  --font-display: var(--pf-font-display);
+  --font-mono: var(--pf-font-mono);
+  --color-bg: var(--pf-bg);
+  --color-surface: var(--pf-surface);
+  --color-surface-2: var(--pf-surface-2);
+  --color-surface-3: var(--pf-surface-3);
+  --color-ink: var(--pf-ink);
+  --color-ink-muted: var(--pf-ink-muted);
+  --color-ink-faint: var(--pf-ink-faint);
+  --color-line: var(--pf-line);
+  --color-line-strong: var(--pf-line-strong);
+  --color-primary: var(--pf-primary);
+  --color-primary-soft: var(--pf-primary-soft);
+  --color-accent: var(--pf-accent);
+  --color-ok: var(--pf-ok);
+  --color-warn: var(--pf-warn);
+  --color-danger: var(--pf-danger);
+  --color-flag: var(--pf-flag-bg);
+  --color-flag-mark: var(--pf-flag-mark);
+  --radius-card: var(--pf-radius-card);
+}

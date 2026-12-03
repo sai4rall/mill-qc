@@ -16,20 +16,20 @@ design-system/
 Load the files in this order:
 
 ```html
-<link rel="stylesheet" href="design-system/tokens.css">
-<link rel="stylesheet" href="design-system/themes/harvest.css">
-<link rel="stylesheet" href="design-system/base.css">
-<link rel="stylesheet" href="design-system/components.css">
+<link rel="stylesheet" href="src/styles/design-system/tokens.css">
+<link rel="stylesheet" href="src/styles/design-system/themes/harvest.css">
+<link rel="stylesheet" href="src/styles/design-system/base.css">
+<link rel="stylesheet" href="src/styles/design-system/components.css">
 ```
 
 With a bundler and Tailwind v4 (as in `frontend/src/styles/index.css`), import them into cascade layers so utility classes can still override a component:
 
 ```css
 @import "tailwindcss";
-@import "../../../design-system/tokens.css" layer(theme);
-@import "../../../design-system/themes/harvest.css" layer(theme);
-@import "../../../design-system/base.css" layer(base);
-@import "../../../design-system/components.css" layer(components);
+@import "./design-system/tokens.css" layer(theme);
+@import "./design-system/themes/harvest.css" layer(theme);
+@import "./design-system/base.css" layer(base);
+@import "./design-system/components.css" layer(components);
 ```
 
 Fonts: Inter (body), Fraunces (headings), JetBrains Mono (line codes such as RM-1). For Telugu and Hindi, add Noto Sans/Serif Telugu and Devanagari. The token font stacks already name all of them, and with `@fontsource-variable/*` each script downloads only when it appears on the page.

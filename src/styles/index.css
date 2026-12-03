@@ -1,12 +1,12 @@
 /*
- * Stylesheet entry. Tailwind supplies layout utilities; the PAFPL UI kit (../design-system) supplies the look.
+ * Stylesheet entry. Tailwind supplies layout utilities; the PAFPL UI kit (./design-system) supplies the look.
  * The kit is placed in cascade layers so a utility class can still override a component when needed.
  */
 @import "tailwindcss";
-@import "../../../design-system/tokens.css" layer(theme);
-@import "../../../design-system/themes/harvest.css" layer(theme);
-@import "../../../design-system/base.css" layer(base);
-@import "../../../design-system/components.css" layer(components);
+@import "./design-system/tokens.css" layer(theme);
+@import "./design-system/themes/harvest.css" layer(theme);
+@import "./design-system/base.css" layer(base);
+@import "./design-system/components.css" layer(components);
 @import "./app.css" layer(components);
 
 /* Tailwind utilities that speak the kit's tokens: bg-surface, text-ink-muted, border-line … */

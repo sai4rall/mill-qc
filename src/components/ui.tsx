@@ -1,4 +1,4 @@
-// Small React wrappers around the PAFPL UI kit classes (design-system/components.css).
+// Small React wrappers around the PAFPL UI kit classes (src/styles/design-system/components.css).
 import * as RadixDialog from '@radix-ui/react-dialog'
 import * as RadixTooltip from '@radix-ui/react-tooltip'
 import type { TFunction } from 'i18next'

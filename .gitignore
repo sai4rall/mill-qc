@@ -1,15 +1,28 @@
-# This repository holds ONLY the web frontend and the CSS kit it is built with.
-# Everything else in this folder (backend, designs, Figma exports, audit files, credentials, AI/editor context)
-# is deliberately kept out: ignore everything, then allow just these.
-/*
-!/.gitignore
-!/frontend/
-!/design-system/
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
 
-# Never commit, wherever they are
-node_modules/
-dist/
-.DS_Store
+node_modules
+dist
+dist-ssr
 *.local
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# Secrets never go in the repository
 .env
 .env.*

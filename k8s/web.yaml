@@ -1,5 +1,5 @@
-# The web app: nginx serving the built React files and passing /api to the backend Service ("backend", deployed by
-# the backend repository's pipeline, which must have run once first). __IMAGE__ is replaced by the Jenkinsfile.
+# The web app: nginx serving the built React files and passing /api to the backend Service. It deploys and runs on
+# its own: until the backend is there, the pages load and /api answers 502. __IMAGE__ is replaced by the Jenkinsfile.
 apiVersion: v1
 kind: Service
 metadata:
@@ -44,6 +44,10 @@ spec:
           image: __IMAGE__
           ports:
             - containerPort: 80
+          env:
+            # The backend Service (deployed by the backend repository), by its full name.
+            - name: BACKEND_HOST
+              value: backend.mill-qc.svc.cluster.local
           readinessProbe:
             httpGet:
               path: /

@@ -1,6 +1,6 @@
 // Frontend pipeline: type check + tests → build image (nginx + built files) → push → deploy to Kubernetes.
 // Set-up of the server, Jenkins and the cluster: DEPLOY.md in the backend repository (mill-qc-be).
-// The backend pipeline must have deployed once first (namespace, Secret, database and the "backend" Service).
+// Deploys on its own: the backend may be deployed before or after (until it is, the pages load and /api answers 502).
 //
 // Needs on the Jenkins machine: docker (the jenkins user in the "docker" group) and kubectl. Node is NOT needed there.
 pipeline {
@@ -75,10 +75,8 @@ pipeline {
                 withCredentials([file(credentialsId: env.KUBE_CREDENTIALS, variable: 'KUBECONFIG')]) {
                     sh '''
                         set -e
-                        if ! kubectl -n "$NAMESPACE" get service backend >/dev/null 2>&1; then
-                            echo "The backend is not deployed yet in namespace $NAMESPACE. Run the backend pipeline first."
-                            exit 1
-                        fi
+                        # Creates the namespace when the frontend is deployed first (no change when it exists).
+                        kubectl create namespace "$NAMESPACE" --dry-run=client -o yaml | kubectl apply -f -
                         sed "s#__IMAGE__#${IMAGE}#" k8s/web.yaml | kubectl apply -f -
                         kubectl -n "$NAMESPACE" annotate deployment/web --overwrite \
                             kubernetes.io/change-cause="Jenkins build ${BUILD_NUMBER}: ${IMAGE}"

@@ -192,10 +192,16 @@ export function AppShell() {
               </ul>
             </>
           )}
+          {platform && org && can('CATALOG') && (
+            <>
+              <div className="pf-nav__section">{t('nav.catalog')}</div>
+              <ul className="pf-nav__list">{link('/catalog', t('catalog.title'), Icon.lists)}</ul>
+            </>
+          )}
           {isSupport && org && can('USERS') && (
             <>
               <div className="pf-nav__section">{t('nav.admin')}</div>
-              <ul className="pf-nav__list">{link('/support-users', t('support.usersTitle'), Icon.password)}</ul>
+              <ul className="pf-nav__list">{link('/support-users', t('support.usersTitle'), Icon.users)}</ul>
             </>
           )}
           {isAdmin && (can('SETTINGS') || can('USERS')) && (

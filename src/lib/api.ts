@@ -58,6 +58,22 @@ export function setToken(next: string | null): void {
   }
 }
 
+/**
+ * Re-reads the token and the opened organization that another tab of this browser stored.
+ * Returns true when the token changed (signed in, out, or as someone else there).
+ */
+export function syncFromStorage(): boolean {
+  const stored = readStored()
+  if (stored === token) return false
+  token = stored
+  try {
+    activeOrg = Number(localStorage.getItem(ORG_KEY)) || null
+  } catch {
+    // private mode: keep this tab's choice
+  }
+  return true
+}
+
 /** An error answer from the API. `status` 0 means the server could not be reached. */
 export class ApiError extends Error {
   status: number

@@ -7,13 +7,12 @@ import { useAuth } from '../auth/auth'
 import { ApiError, type api } from '../lib/api'
 import { accept, checkPerson, checkUsername, PERSON_CHARS, USERNAME_CHARS } from '../lib/validation'
 import { formatDateTime } from '../lib/dates'
-import type { AdminUser, Role, UserWithPassword } from '../lib/types'
+import { assignableRoles, checkAssignment, describeAssignment, isLimitedRole, rank, sortLines } from '../lib/assignment'
+import type { AdminUser, Masters, Role, UserWithPassword } from '../lib/types'
 import { Icon } from './icons'
 import { PasswordReveal } from './PasswordReveal'
 import { toast } from './toast'
 import { ConfirmDialog, Empty, errorMessage, Field, Modal, Segmented, Skeleton, Spinner, Switch } from './ui'
-
-const ROLES: Role[] = ['ADMIN', 'QC_SUPERVISOR', 'VIEWER', 'SAMPLE_COLLECTOR']
 
 type Client = Pick<typeof api, 'get' | 'post' | 'put' | 'del'>
 
@@ -24,14 +23,16 @@ type Client = Pick<typeof api, 'get' | 'post' | 'put' | 'del'>
 export function UserManager(props: { client: Client; queryKey: unknown[]; title: string; subtitle?: string; roles?: Role[]; newRole?: Role; compact?: boolean; resetOnly?: boolean }) {
   const { t, i18n } = useTranslation()
   const { client, queryKey } = props
-  const { user: me, isDev } = useAuth()
-  // Only a dev admin makes or changes admins; an organization's admin manages QC supervisors and viewers.
-  const roles = (props.roles ?? ROLES).filter((r) => isDev || r !== 'ADMIN')
-  const isSupportUser = me?.role === 'SUPPORT'
-  const canManage = (u: AdminUser) => isDev || u.role !== 'ADMIN'
-  const canReset = (u: AdminUser) => me?.id !== u.id && (isDev || isSupportUser || u.role !== 'ADMIN')
+  const { user: me } = useAuth()
+  // Everyone manages only the roles below their own: dev admin > support > admin > QC supervisor / viewer / sample collector.
+  const allowed = assignableRoles(me?.role)
+  const roles = props.roles ? props.roles.filter((r) => allowed.includes(r)) : allowed
+  const canManage = (u: AdminUser) => rank(u.role) < rank(me?.role)
+  const canReset = (u: AdminUser) => me?.id !== u.id && canManage(u)
   const queryClient = useQueryClient()
   const users = useQuery({ queryKey, queryFn: () => client.get<AdminUser[]>('/admin/users') })
+  // The organization's units and lines (also for an organization the dev admin has not opened).
+  const masters = useQuery({ queryKey: [...queryKey, 'masters'], queryFn: () => client.get<Masters>('/masters') })
   const [editing, setEditing] = useState<AdminUser | 'new' | null>(null)
   const [resetting, setResetting] = useState<AdminUser | null>(null)
   const [deleting, setDeleting] = useState<AdminUser | null>(null)
@@ -79,6 +80,7 @@ export function UserManager(props: { client: Client; queryKey: unknown[]; title:
             <tr>
               <th scope="col">{t('settings.fullName')}</th>
               <th scope="col">{t('settings.role')}</th>
+              <th scope="col">{t('assign.worksIn')}</th>
               <th scope="col">{t('common.status')}</th>
               <th scope="col" className="max-md:hidden">
                 {t('settings.created')}
@@ -107,6 +109,10 @@ export function UserManager(props: { client: Client; queryKey: unknown[]; title:
                 <td>
                   <span className={`pf-chip ${u.role === 'ADMIN' ? 'pf-chip--accent' : u.role === 'QC_SUPERVISOR' ? 'pf-chip--primary' : ''}`}>{t(`roles.${u.role}`)}</span>
                 </td>
+                <td className={isLimitedRole(u.role) && u.unitId === null ? 'pf-muted' : ''}>
+                  {describeAssignment(u, masters.data, t)}
+                  {isLimitedRole(u.role) && u.unitId === null && <div className="text-xs">{t('assign.notAssigned')}</div>}
+                </td>
                 <td>{u.active ? <span className="pf-chip pf-chip--ok">{t('common.active')}</span> : <span className="pf-chip">{t('common.inactive')}</span>}</td>
                 <td className="pf-muted max-md:hidden">{formatDateTime(u.createdAt, i18n.language)}</td>
                 <td className="pf-table__actions">
@@ -121,7 +127,7 @@ export function UserManager(props: { client: Client; queryKey: unknown[]; title:
                         <Icon.password aria-hidden /> <span className="max-lg:hidden">{t('settings.resetPassword')}</span>
                       </button>
                     )}
-                    {!props.resetOnly && !canManage(u) && me?.id !== u.id && <span className="pf-muted text-xs">{t('settings.adminByDev')}</span>}
+                    {!props.resetOnly && !canManage(u) && me?.id !== u.id && <span className="pf-muted text-xs">{t('settings.aboveYou')}</span>}
                     {!props.resetOnly && me?.id !== u.id && canManage(u) && (
                       <button type="button" className="pf-btn pf-btn--ghost pf-btn--sm pf-btn--danger-text" onClick={() => setDeleting(u)} aria-label={`${t('common.delete')} ${u.fullName}`}>
                         <Icon.remove aria-hidden /> <span className="max-lg:hidden">{t('common.delete')}</span>
@@ -140,6 +146,7 @@ export function UserManager(props: { client: Client; queryKey: unknown[]; title:
           client={client}
           queryKey={queryKey}
           roles={roles}
+          masters={masters.data}
           newRole={props.newRole}
           self={editing !== 'new' && editing.id === me?.id}
           onClose={() => setEditing(null)}
@@ -197,23 +204,31 @@ function initials(name: string): string {
     .join('')
 }
 
-function UserDialog({ user, onClose, onCreated, onSaved, t, client, queryKey, roles, newRole, self }: { user: AdminUser | null; onClose: () => void; onCreated: (res: UserWithPassword) => void; onSaved: () => void; t: TFunction; client: Client; queryKey: unknown[]; roles: Role[]; newRole?: Role; self: boolean }) {
+function UserDialog({ user, onClose, onCreated, onSaved, t, client, queryKey, roles, masters, newRole, self }: { user: AdminUser | null; onClose: () => void; onCreated: (res: UserWithPassword) => void; onSaved: () => void; t: TFunction; client: Client; queryKey: unknown[]; roles: Role[]; masters: Masters | undefined; newRole?: Role; self: boolean }) {
   const queryClient = useQueryClient()
   const [username, setUsername] = useState(user?.username ?? '')
   const [fullName, setFullName] = useState(user?.fullName ?? '')
   const [role, setRole] = useState<Role>(user?.role ?? (newRole && roles.includes(newRole) ? newRole : roles.includes('QC_SUPERVISOR') ? 'QC_SUPERVISOR' : roles[0]))
   const [active, setActive] = useState(user?.active ?? true)
+  // Where a QC supervisor, viewer or sample collector works. A single unit is picked for them.
+  const units = (masters?.units ?? []).filter((u) => u.active || u.id === user?.unitId)
+  const [unitId, setUnitId] = useState<number | null>(user?.unitId ?? (units.length === 1 ? units[0].id : null))
+  const [allLines, setAllLines] = useState(user?.allLines ?? true)
+  const [lineIds, setLineIds] = useState<number[]>(user?.lineIds ?? [])
+  const unitLines = sortLines((masters?.lines ?? []).filter((l) => l.unitId === unitId && (l.active || lineIds.includes(l.id))))
+  const limited = isLimitedRole(role)
   const [error, setError] = useState<string | null>(null)
   const [fields, setFields] = useState<{ username?: string | null; fullName?: string | null }>({})
   // Your own role and switch cannot be changed (another admin or a dev admin does that).
   const roleLocked = self || (!!user && !roles.includes(user.role))
   const save = useMutation({
     mutationFn: async () => {
+      const where = limited ? { unitId, allLines, lineIds: allLines ? [] : lineIds.filter((id) => unitLines.some((l) => l.id === id)) } : {}
       if (user) {
-        await client.put<AdminUser>(`/admin/users/${user.id}`, { fullName: fullName.trim(), role, active })
+        await client.put<AdminUser>(`/admin/users/${user.id}`, { fullName: fullName.trim(), role, active, ...where })
         return null
       }
-      return client.post<UserWithPassword>('/admin/users', { username: username.trim(), fullName: fullName.trim(), role })
+      return client.post<UserWithPassword>('/admin/users', { username: username.trim(), fullName: fullName.trim(), role, ...where })
     },
     onSuccess: (res) => {
       void queryClient.invalidateQueries({ queryKey })
@@ -229,8 +244,9 @@ function UserDialog({ user, onClose, onCreated, onSaved, t, client, queryKey, ro
   const submit = () => {
     const next = { username: user ? null : checkUsername(username, t), fullName: checkPerson(fullName, t) }
     setFields(next)
-    setError(null)
-    if (next.username || next.fullName) return
+    const where = checkAssignment(role, unitId, allLines, lineIds.filter((id) => unitLines.some((l) => l.id === id)), t)
+    setError(where)
+    if (next.username || next.fullName || where) return
     save.mutate()
   }
   return (
@@ -294,6 +310,69 @@ function UserDialog({ user, onClose, onCreated, onSaved, t, client, queryKey, ro
           )}
           <span className="pf-field__hint">{roleLocked ? t('settings.roleLocked') : t('settings.roleHelp')}</span>
         </div>
+        {limited && (
+          <fieldset className="pf-field pf-assign">
+            <legend className="pf-field__label">{t('assign.worksIn')}</legend>
+            <select
+              id="u-unit"
+              className="pf-input"
+              aria-label={t('assign.unit')}
+              value={unitId ?? ''}
+              onChange={(e) => {
+                setUnitId(e.target.value ? Number(e.target.value) : null)
+                setLineIds([])
+              }}
+            >
+              <option value="">{t('assign.pickUnit')}</option>
+              {units.map((u) => (
+                <option key={u.id} value={u.id}>
+                  {u.name}
+                </option>
+              ))}
+            </select>
+            {unitId !== null && (
+              <>
+                <Segmented
+                  label={t('assign.lines')}
+                  value={allLines ? 'ALL' : 'SOME'}
+                  onChange={(v) => setAllLines(v === 'ALL')}
+                  options={[
+                    { value: 'ALL', label: t('assign.wholeUnit') },
+                    { value: 'SOME', label: t('assign.someLines') },
+                  ]}
+                />
+                {!allLines &&
+                  (unitLines.length === 0 ? (
+                    <span className="pf-field__hint">{t('assign.noLines')}</span>
+                  ) : (
+                    <div className="pf-assign__lines" role="group" aria-label={t('assign.lines')}>
+                      {(['RICE', 'DRYER'] as const).map((type) => {
+                        const ofType = unitLines.filter((l) => l.lineType === type)
+                        if (!ofType.length) return null
+                        return (
+                          <div key={type} className="pf-assign__group">
+                            <span className="pf-assign__group-title">{type === 'RICE' ? t('assign.riceMills') : t('assign.dryerLines')}</span>
+                            {ofType.map((l) => (
+                              <label key={l.id} className="pf-check">
+                                <input
+                                  type="checkbox"
+                                  checked={lineIds.includes(l.id)}
+                                  onChange={(e) => setLineIds((ids) => (e.target.checked ? [...ids, l.id] : ids.filter((x) => x !== l.id)))}
+                                />
+                                <span className="pf-num">{l.code}</span>
+                                {!l.active && <span className="pf-muted text-xs">{t('common.inactive')}</span>}
+                              </label>
+                            ))}
+                          </div>
+                        )
+                      })}
+                    </div>
+                  ))}
+              </>
+            )}
+            <span className="pf-field__hint">{allLines || unitId === null ? t('assign.helpUnit') : t('assign.helpLines')}</span>
+          </fieldset>
+        )}
         {user && !self && (
           <label className="pf-check">
             <Switch checked={active} onChange={setActive} label={t('common.active')} />

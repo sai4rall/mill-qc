@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { TFunction } from 'i18next'
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useParams } from 'react-router-dom'
 import { useAuth } from '../auth/auth'
@@ -10,9 +10,9 @@ import { ConfirmDialog, Empty, errorMessage, FlagChip, Skeleton, StatusChip } fr
 import { api } from '../lib/api'
 import { formatDate, formatDateTime } from '../lib/dates'
 import { downloadExcel, downloadPdf, pathOf } from '../lib/exports'
-import { DRYER_LAYOUT, dryerLabel, RICE_GROUPS, riceGroupLabel, riceLabel, riceShortLabel, useMasters, type DryerTextKey } from '../lib/masters'
+import { DRYER_LAYOUT, dryerLabel, hasSourceRow, readingSource, RICE_GROUPS, riceGroupLabel, riceLabel, riceShortLabel, shownSourceParams, useMasters, type DryerTextKey } from '../lib/masters'
 import { breach, describeRange, fmt, limitBook, type LimitLookup } from '../lib/quality'
-import type { Audit, DryerReport, Masters, Param, ReportType, RiceReport } from '../lib/types'
+import type { Audit, DryerReport, LineState, Masters, Param, ReportType, RiceReport } from '../lib/types'
 
 type AnyReport = (RiceReport & { kind: 'RICE' }) | (DryerReport & { kind: 'DRYER' })
 
@@ -63,10 +63,11 @@ export default function ReportViewPage({ type }: { type: ReportType }) {
   const editUrl =
     report.kind === 'RICE' ? `/rice?unit=${report.unitId}&date=${report.reportDate}&shift=${report.shift}` : `/paraboil?unit=${report.unitId}&date=${report.reportDate}`
 
-  async function change(action: 'submit' | 'reopen') {
+  /** Submits or reopens the report, or (lineIds) only those lines of it. */
+  async function change(action: 'submit' | 'reopen', lineIds?: number[]) {
     setBusy(true)
     try {
-      const res = await api.post<RiceReport | DryerReport>(`/${pathOf(type)}/${report.id}/${action}`)
+      const res = await api.post<RiceReport | DryerReport>(`/${pathOf(type)}/${report.id}/${action}`, lineIds ? { lineIds } : undefined)
       queryClient.setQueryData(['report-view', type, id], { ...res, kind: type })
       void queryClient.invalidateQueries({ queryKey: ['reports'] })
       void queryClient.invalidateQueries({ queryKey: [type === 'RICE' ? 'rice-report' : 'dryer-report'] })
@@ -88,6 +89,11 @@ export default function ReportViewPage({ type }: { type: ReportType }) {
       toast.error(t('reports.downloadFailed'), errorMessage(err, t))
     }
   }
+
+  // Lines are submitted on their own: an admin can reopen the whole report or one line.
+  const states = report.kind === 'RICE' ? report.lines.map((l) => l.state) : report.sections.map((s) => s.state)
+  const someSubmitted = states.some((s) => s?.status === 'SUBMITTED')
+  const reopenLine = isAdmin ? (lineId: number) => void change('reopen', [lineId]) : undefined
 
   const sheetTitle =
     report.kind === 'RICE'
@@ -129,7 +135,7 @@ export default function ReportViewPage({ type }: { type: ReportType }) {
               <Icon.submit aria-hidden /> {t('entry.submit')}
             </button>
           )}
-          {isAdmin && report.status === 'SUBMITTED' && (
+          {isAdmin && (report.status === 'SUBMITTED' || someSubmitted) && (
             <button type="button" className="pf-btn pf-btn--accent" onClick={() => setDialog('reopen')}>
               <Icon.reopen aria-hidden /> {t('entry.reopen')}
             </button>
@@ -160,7 +166,7 @@ export default function ReportViewPage({ type }: { type: ReportType }) {
           </dl>
         </header>
 
-        {report.kind === 'RICE' ? <RiceSheet report={report} masters={md} t={t} /> : <DryerSheet report={report} masters={md} t={t} />}
+        {report.kind === 'RICE' ? <RiceSheet report={report} masters={md} onReopen={reopenLine} busy={busy} t={t} /> : <DryerSheet report={report} masters={md} onReopen={reopenLine} busy={busy} t={t} />}
 
         <SheetFooter audit={report.audit} lang={i18n.language} t={t} />
       </article>
@@ -196,20 +202,42 @@ export default function ReportViewPage({ type }: { type: ReportType }) {
   )
 }
 
-function FlagCell({ value, range, line, t }: { value: number | null | undefined; range: ReturnType<LimitLookup>; line?: string; t: TFunction }) {
+function FlagCell({ value, range, line, sources, t }: { value: number | null | undefined; range: ReturnType<LimitLookup>; line?: string; sources?: string[]; t: TFunction }) {
   const b = breach(range, value)
-  if (!b) return <td>{dash(value)}</td>
-  const tip = t(b === 'high' ? 'entry.tipHigh' : 'entry.tipLow', { range: describeRange(range) })
+  const notMixed = !!sources?.length && value !== null && value !== undefined
+  const sourceTip = notMixed ? t('sources.cellTip', { names: sources!.join(', ') }) : ''
+  if (!b && !notMixed) return <td>{dash(value)}</td>
+  const tip = [b ? t(b === 'high' ? 'entry.tipHigh' : 'entry.tipLow', { range: describeRange(range) }) : '', sourceTip].filter(Boolean).join(' · ')
   return (
-    <td data-flag={b} title={tip} aria-label={`${dash(value)}, ${tip}${line ? ` (${line})` : ''}`}>
+    <td data-flag={b || undefined} data-not-mixed={notMixed ? '' : undefined} title={tip} aria-label={`${dash(value)}, ${tip}${line ? ` (${line})` : ''}`}>
       {dash(value)}
     </td>
   )
 }
 
-function RiceSheet({ report, masters, t }: { report: RiceReport; masters: Masters; t: TFunction }) {
+/** A line's own state in the section head: submitted by whom, or still a draft; an admin can reopen just this line. */
+function LineStateChip({ lineId, code, state, onReopen, busy, t }: { lineId: number; code?: string; state?: LineState; onReopen?: (lineId: number) => void; busy: boolean; t: TFunction }) {
+  const { i18n } = useTranslation()
+  if (!state) return null
+  if (state.status !== 'SUBMITTED') return <span className="pf-chip pf-no-print">{t('lineState.draft')}</span>
+  return (
+    <>
+      <span className="pf-chip pf-chip--ok" title={state.submittedAt ? formatDateTime(state.submittedAt, i18n.language) : undefined}>
+        <Icon.lock aria-hidden width={12} height={12} /> {t('lineState.submittedBy', { name: state.submittedBy ?? '' })}
+      </span>
+      {onReopen && (
+        <button type="button" className="pf-btn pf-btn--sm pf-btn--ghost pf-no-print" disabled={busy} onClick={() => onReopen(lineId)} aria-label={t('lineState.reopenLine', { line: code ?? '' })}>
+          <Icon.reopen aria-hidden /> {t('entry.reopen')}
+        </button>
+      )}
+    </>
+  )
+}
+
+function RiceSheet({ report, masters, onReopen, busy, t }: { report: RiceReport; masters: Masters; onReopen?: (lineId: number) => void; busy: boolean; t: TFunction }) {
   const params = masters.riceParams
   const limits = limitBook(masters.limits, 'RICE')
+  const shown = shownSourceParams(masters, params)
   if (report.lines.length === 0) return <p className="pf-muted">{t('sheet.empty')}</p>
 
   const groups: Array<{ key: string; label: string | null; span: number; param: Param }> = []
@@ -230,6 +258,7 @@ function RiceSheet({ report, masters, t }: { report: RiceReport; masters: Master
             {line.yielding !== null && line.yielding !== undefined && (
               <span className="pf-chip pf-chip--primary pf-chip--lg">{t('sheet.yieldingValue', { value: fmt(line.yielding) })}</span>
             )}
+            <LineStateChip lineId={line.lineId} code={line.lineCode} state={line.state} onReopen={onReopen} busy={busy} t={t} />
           </div>
           <div className="pf-sheet__scroll">
             <table>
@@ -262,12 +291,30 @@ function RiceSheet({ report, masters, t }: { report: RiceReport; masters: Master
               </thead>
               <tbody>
                 {line.readings.map((r) => (
-                  <tr key={r.time}>
-                    <th scope="row">{r.time}</th>
-                    {params.map((p) => (
-                      <FlagCell key={p.key} value={r.values[p.key]} range={limits(line.lineId, p.key)} t={t} />
-                    ))}
-                  </tr>
+                  <Fragment key={r.time}>
+                    <tr>
+                      <th scope="row">{r.time}</th>
+                      {params.map((p) => (
+                        <FlagCell key={p.key} value={r.values[p.key]} range={limits(line.lineId, p.key)} sources={r.sources?.[p.key]} t={t} />
+                      ))}
+                    </tr>
+                    {hasSourceRow(r, shown) && (
+                      <tr className="pf-sheet__source-row">
+                        <th scope="row" aria-label={t('sources.rowFor', { time: r.time })}>
+                          {t('sources.row')}
+                        </th>
+                        {params.map((p) => {
+                          const src = shown.includes(p) ? readingSource(r, p.key) : null
+                          if (!src) return <td key={p.key} />
+                          return (
+                            <td key={p.key} data-not-mixed={src === 'mixed' ? undefined : ''}>
+                              {src === 'mixed' ? t('sources.mixed') : src.join(', ')}
+                            </td>
+                          )
+                        })}
+                      </tr>
+                    )}
+                  </Fragment>
                 ))}
               </tbody>
               <tfoot>
@@ -286,7 +333,8 @@ function RiceSheet({ report, masters, t }: { report: RiceReport; masters: Master
   )
 }
 
-function DryerSheet({ report, masters, t }: { report: DryerReport; masters: Masters; t: TFunction }) {
+
+function DryerSheet({ report, masters, onReopen, busy, t }: { report: DryerReport; masters: Masters; onReopen?: (lineId: number) => void; busy: boolean; t: TFunction }) {
   const limits = limitBook(masters.limits, 'DRYER')
   const byKey = new Map(masters.dryerParams.map((p) => [p.key, p]))
   if (report.sections.length === 0) return <p className="pf-muted">{t('sheet.empty')}</p>
@@ -298,6 +346,7 @@ function DryerSheet({ report, masters, t }: { report: DryerReport; masters: Mast
             <span className="pf-code">{s.lineCode}</span>
             <span className="pf-sheet__section-title">{s.processLabel}</span>
             <span className="pf-muted text-sm">{t('paraboil.batches', { count: s.rows.length })}</span>
+            <LineStateChip lineId={s.lineId} code={s.lineCode} state={s.state} onReopen={onReopen} busy={busy} t={t} />
           </div>
           <div className="pf-sheet__scroll">
             <table>

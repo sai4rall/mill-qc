@@ -25,6 +25,7 @@ const AccessPage = lazy(() => import('./pages/AccessPage'))
 const SampleCollectPage = lazy(() => import('./pages/SampleCollectPage'))
 const SamplesPage = lazy(() => import('./pages/SamplesPage'))
 const SampleReportPage = lazy(() => import('./pages/SampleReportPage'))
+const CatalogPage = lazy(() => import('./pages/CatalogPage'))
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -111,6 +112,16 @@ const router = createBrowserRouter([
               <RequireAuth support>
                 <RequireScreen screens={['USERS']}>
                   <SupportUsersPage />
+                </RequireScreen>
+              </RequireAuth>
+            ),
+          },
+          {
+            path: 'catalog',
+            element: (
+              <RequireAuth platform>
+                <RequireScreen screens={['CATALOG']}>
+                  <CatalogPage />
                 </RequireScreen>
               </RequireAuth>
             ),

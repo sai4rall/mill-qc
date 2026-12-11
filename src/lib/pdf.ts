@@ -4,9 +4,9 @@ import { jsPDF } from 'jspdf'
 import { autoTable, type CellHookData, type RowInput } from 'jspdf-autotable'
 import i18n from '../i18n'
 import { formatDateTime } from './dates'
-import { DRYER_LAYOUT, RICE_GROUPS, dryerLabel, riceGroupLabel, riceShortLabel } from './masters'
+import { DRYER_LAYOUT, RICE_GROUPS, dryerLabel, hasSourceRow, readingSource, riceGroupLabel, riceShortLabel, shownSourceParams } from './masters'
 import { average, fmt, limitBook } from './quality'
-import type { DryerReport, Masters, RiceReport } from './types'
+import type { DryerReport, Masters, RiceReading, RiceReport } from './types'
 
 const t = i18n.getFixedT('en')
 const INK: [number, number, number] = [24, 38, 28]
@@ -15,6 +15,12 @@ const HEAD: [number, number, number] = [236, 233, 222]
 const GROUP: [number, number, number] = [221, 238, 224]
 const AVG: [number, number, number] = [226, 243, 229]
 const FLAG: [number, number, number] = [159, 59, 46]
+/** Sample not mixed (amber, the warn tokens): never confused with out-of-limit red. */
+const NOT_MIXED: [number, number, number] = [251, 240, 207]
+const NOT_MIXED_INK: [number, number, number] = [107, 74, 0]
+/** The "Source" row under a reading: small grey text on a faint fill, so the readings stay the main thing. */
+const SOURCE_ROW: [number, number, number] = [250, 249, 245]
+const MUTED: [number, number, number] = [96, 104, 98]
 
 let logoData: Promise<string | null> | null = null
 function logo(): Promise<string | null> {
@@ -136,6 +142,7 @@ export async function exportRicePdf(report: RiceReport, masters: Masters): Promi
   ])
   const params = masters.riceParams
   const limits = limitBook(masters.limits, 'RICE')
+  const shown = shownSourceParams(masters, params)
 
   const groupRow: RowInput = [{ content: t('cols.time'), rowSpan: 2 }]
   const subRow: RowInput = []
@@ -165,7 +172,23 @@ export async function exportRicePdf(report: RiceReport, masters: Masters): Promi
   for (const line of lines) {
     const yielding = line.yielding !== null && line.yielding !== undefined ? ` · ${t('sheet.yieldingValue', { value: fmt(line.yielding) })}` : ''
     y = sectionTitle(doc, y, `${line.lineCode ?? ''} · ${line.varietyLabel ?? ''}${yielding}`)
-    const body = line.readings.map((r) => [r.time, ...params.map((p) => dash(r.values[p.key]))])
+    // Each reading row, then (for readings with a sample source) a "Source" row: "Mixed" or the sources.
+    const rows: Array<{ reading: RiceReading; source: boolean }> = []
+    for (const r of line.readings) {
+      rows.push({ reading: r, source: false })
+      if (hasSourceRow(r, shown)) rows.push({ reading: r, source: true })
+    }
+    const body: RowInput[] = rows.map(({ reading: r, source }) =>
+      source
+        ? [
+            t('sources.row'),
+            ...params.map((p) => {
+              const src = shown.includes(p) ? readingSource(r, p.key) : null
+              return !src ? '' : src === 'mixed' ? t('sources.mixed') : src.join(', ')
+            }),
+          ]
+        : [r.time, ...params.map((p) => dash(r.values[p.key]))],
+    )
     const avg = params.map((p) => dash(line.averages?.[p.key] ?? average(line.readings.map((r) => r.values[p.key]))))
     autoTable(doc, {
       ...baseTable,
@@ -174,14 +197,35 @@ export async function exportRicePdf(report: RiceReport, masters: Masters): Promi
       body,
       foot: [[t('common.average'), ...avg]],
       didParseCell(data: CellHookData) {
-        if (data.section !== 'body' || data.column.index === 0) return
+        if (data.section !== 'body') return
+        const row = rows[data.row.index]
+        if (!row) return
+        if (row.source) {
+          data.cell.styles.fontSize = 6
+          data.cell.styles.textColor = MUTED
+          data.cell.styles.fillColor = SOURCE_ROW
+          if (data.column.index === 0) return
+          const p = params[data.column.index - 1]
+          const src = shown.includes(p) ? readingSource(row.reading, p.key) : null
+          if (src && src !== 'mixed') {
+            data.cell.styles.fillColor = NOT_MIXED
+            data.cell.styles.textColor = NOT_MIXED_INK
+            data.cell.styles.fontStyle = 'bold'
+          }
+          return
+        }
+        if (data.column.index === 0) return
         const p = params[data.column.index - 1]
-        const reading = line.readings[data.row.index]
-        const v = reading?.values[p.key]
+        const reading = row.reading
+        const v = reading.values[p.key]
         const range = limits(line.lineId, p.key)
         if (range && v !== null && v !== undefined && ((range.min !== null && v < range.min) || (range.max !== null && v > range.max))) {
           data.cell.styles.fillColor = FLAG
           data.cell.styles.textColor = [255, 255, 255]
+          data.cell.styles.fontStyle = 'bold'
+        } else if (v !== null && v !== undefined && reading.sources?.[p.key]?.length) {
+          data.cell.styles.fillColor = NOT_MIXED
+          data.cell.styles.textColor = NOT_MIXED_INK
           data.cell.styles.fontStyle = 'bold'
         }
       },

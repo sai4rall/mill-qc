@@ -1,0 +1,64 @@
+# The web app: nginx serving the built React files and passing /api to the backend Service ("backend", deployed by
+# the backend repository's pipeline, which must have run once first). __IMAGE__ is replaced by the Jenkinsfile.
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+  namespace: mill-qc
+spec:
+  type: NodePort
+  # Keeps the visitor's real address (otherwise every sign-in seems to come from the node, and the per-address
+  # sign-in limits would lock everyone out together).
+  externalTrafficPolicy: Local
+  selector:
+    app: web
+  ports:
+    - port: 80
+      targetPort: 80
+      # Open http://<server address>:30088 (allow this port in the EC2 security group).
+      nodePort: 30088
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: mill-qc
+spec:
+  replicas: 2
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web
+    spec:
+      containers:
+        - name: web
+          image: __IMAGE__
+          ports:
+            - containerPort: 80
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 80
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 80
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 50m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false

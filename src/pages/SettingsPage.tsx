@@ -1,20 +1,20 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { TFunction } from 'i18next'
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router-dom'
 import { useAuth } from '../auth/auth'
 import { Icon } from '../components/icons'
 import { UserManager } from '../components/UserManager'
 import { toast } from '../components/toast'
-import { Empty, errorMessage, Field, Modal, PageHeader, Segmented, Skeleton, Spinner, Switch } from '../components/ui'
+import { Empty, errorMessage, Field, Modal, PageHeader, Skeleton, Spinner, Switch } from '../components/ui'
 import { api } from '../lib/api'
 import { dryerLabel, linesOf, mastersKey, riceLabel, useMasters } from '../lib/masters'
 import { describeRange, fmt, parseValue } from '../lib/quality'
-import { accept, allowReading, allowWholeNumber, checkCode, checkLabel, CODE_CHARS, fieldError, LABEL_CHARS } from '../lib/validation'
-import type { Limit, Line, Lookup, LookupKind, Masters, ReportType, Unit } from '../lib/types'
+import { accept, allowReading, checkLabel, LABEL_CHARS } from '../lib/validation'
+import type { Limit, Line, Lookup, LookupKind, Masters, ReportType } from '../lib/types'
 
-const TABS = ['limits', 'lines', 'lists', 'users', 'units'] as const
+const TABS = ['limits', 'lists', 'users'] as const
 type Tab = (typeof TABS)[number]
 
 export default function SettingsPage() {
@@ -27,10 +27,8 @@ export default function SettingsPage() {
   const tab: Tab = tabParam && (tabs as readonly string[]).includes(tabParam) ? tabParam : tabs[0] ?? 'limits'
   const labels: Record<Tab, { label: string; icon: typeof Icon.limits }> = {
     limits: { label: t('settings.tabLimits'), icon: Icon.limits },
-    lines: { label: t('settings.tabLines'), icon: Icon.lines },
     lists: { label: t('settings.tabLists'), icon: Icon.lists },
     users: { label: t('settings.tabUsers'), icon: Icon.users },
-    units: { label: t('settings.tabUnits'), icon: Icon.unit },
   }
 
   return (
@@ -62,14 +60,10 @@ export default function SettingsPage() {
           <Skeleton style={{ height: '24rem', borderRadius: 'var(--pf-radius-card)' }} />
         ) : tab === 'limits' ? (
           <LimitsTab masters={masters.data} t={t} />
-        ) : tab === 'lines' ? (
-          <LinesTab masters={masters.data} t={t} />
         ) : tab === 'lists' ? (
           <ListsTab masters={masters.data} t={t} />
-        ) : tab === 'users' ? (
-          <UserManager client={api} queryKey={['admin-users']} title={t('settings.users')} subtitle={t('settings.roleHelp')} />
         ) : (
-          <UnitsTab masters={masters.data} t={t} />
+          <UserManager client={api} queryKey={['admin-users']} title={t('settings.users')} subtitle={t('settings.roleHelp')} />
         )}
       </div>
     </>
@@ -352,232 +346,19 @@ function LineLimitDialog(props: {
   )
 }
 
-// ------------------------------------------------------------------ lines
-
-interface LineDraft {
-  id: number | null
-  unitId: number
-  code: string
-  lineType: ReportType
-  processLabel: string
-  defaultVariety: string
-  defectLabel: string
-  sortOrder: string
-  active: boolean
-}
-
-function LinesTab({ masters, t }: { masters: Masters; t: TFunction }) {
-  const update = useMastersUpdate()
-  const [draft, setDraft] = useState<LineDraft | null>(null)
-  const lines = [...masters.lines].sort((a, b) => a.lineType.localeCompare(b.lineType) * -1 || a.sortOrder - b.sortOrder)
-  const unitName = (id: number) => masters.units.find((u) => u.id === id)?.name ?? ''
-  const toggle = useMutation({
-    mutationFn: (l: Line) => api.put<Line>(`/admin/lines/${l.id}`, { ...l, active: !l.active }),
-    onSuccess: () => {
-      void update.refresh()
-      toast.ok(t('settings.lineSaved'))
-    },
-    onError: (err) => toast.error(errorMessage(err, t)),
-  })
-  const blank = (): LineDraft => ({ id: null, unitId: masters.units[0]?.id ?? 1, code: '', lineType: 'RICE', processLabel: '', defaultVariety: '', defectLabel: '', sortOrder: String(lines.length + 1), active: true })
-
-  return (
-    <section className="pf-card">
-      <header className="pf-card__header">
-        <h2 className="pf-card__title">{t('settings.lines')}</h2>
-        <button type="button" className="pf-btn pf-btn--primary pf-btn--sm" onClick={() => setDraft(blank())}>
-          <Icon.add aria-hidden /> {t('settings.addLine')}
-        </button>
-      </header>
-      <div className="overflow-x-auto">
-        <table className="pf-table">
-          <thead>
-            <tr>
-              <th scope="col">{t('settings.code')}</th>
-              <th scope="col">{t('settings.type')}</th>
-              <th scope="col">{t('settings.process')}</th>
-              <th scope="col">{t('settings.defaultVariety')}</th>
-              <th scope="col">{t('settings.defectLabel')}</th>
-              {masters.units.length > 1 && <th scope="col">{t('common.unit')}</th>}
-              <th scope="col" className="pf-table__num">
-                {t('settings.order')}
-              </th>
-              <th scope="col">{t('common.active')}</th>
-              <th scope="col" className="pf-table__actions">
-                <span className="pf-sr-only">{t('common.actions')}</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {lines.map((l) => (
-              <tr key={l.id} className={l.active ? '' : 'opacity-60'}>
-                <td>
-                  <span className="pf-code">{l.code}</span>
-                </td>
-                <td>{t(`reportType.${l.lineType}`)}</td>
-                <td>{l.processLabel}</td>
-                <td>{l.defaultVariety}</td>
-                <td>{l.lineType === 'DRYER' ? l.defectLabel : '—'}</td>
-                {masters.units.length > 1 && <td>{unitName(l.unitId)}</td>}
-                <td className="pf-table__num">{l.sortOrder}</td>
-                <td>
-                  <Switch checked={l.active} onChange={() => toggle.mutate(l)} label={`${l.code} ${t('common.active')}`} disabled={toggle.isPending} />
-                </td>
-                <td className="pf-table__actions">
-                  <button
-                    type="button"
-                    className="pf-btn pf-btn--ghost pf-btn--sm"
-                    onClick={() =>
-                      setDraft({
-                        id: l.id,
-                        unitId: l.unitId,
-                        code: l.code,
-                        lineType: l.lineType,
-                        processLabel: l.processLabel ?? '',
-                        defaultVariety: l.defaultVariety ?? '',
-                        defectLabel: l.defectLabel ?? '',
-                        sortOrder: String(l.sortOrder),
-                        active: l.active,
-                      })
-                    }
-                  >
-                    <Icon.edit aria-hidden /> {t('common.edit')}
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      {draft && <LineDialog draft={draft} units={masters.units} onClose={() => setDraft(null)} t={t} />}
-    </section>
-  )
-}
-
-function LineDialog({ draft: initial, units, onClose, t }: { draft: LineDraft; units: Unit[]; onClose: () => void; t: TFunction }) {
-  const update = useMastersUpdate()
-  const [d, setD] = useState(initial)
-  const [error, setError] = useState<string | null>(null)
-  const save = useMutation({
-    mutationFn: () => {
-      const body = {
-        unitId: d.unitId,
-        code: d.code.trim(),
-        lineType: d.lineType,
-        processLabel: d.processLabel.trim() || null,
-        defaultVariety: d.defaultVariety.trim() || null,
-        defectLabel: d.lineType === 'DRYER' ? d.defectLabel.trim() || null : null,
-        sortOrder: Number(d.sortOrder) || 0,
-        active: d.active,
-      }
-      return d.id ? api.put<Line>(`/admin/lines/${d.id}`, body) : api.post<Line>('/admin/lines', body)
-    },
-    onSuccess: () => {
-      void update.refresh()
-      toast.ok(t('settings.lineSaved'))
-      onClose()
-    },
-    onError: (err) => setError(errorMessage(err, t)),
-  })
-  return (
-    <Modal
-      open
-      onOpenChange={(o) => !o && onClose()}
-      title={d.id ? t('settings.editLine') : t('settings.addLine')}
-      icon={Icon.lines}
-      footer={
-        <>
-          <button type="button" className="pf-btn" onClick={onClose}>
-            {t('common.cancel')}
-          </button>
-          <button type="submit" form="line-form" className="pf-btn pf-btn--primary" disabled={save.isPending}>
-            {save.isPending && <Spinner />} {t('common.save')}
-          </button>
-        </>
-      }
-    >
-      <form
-        id="line-form"
-        className="grid grid-cols-1 gap-4 sm:grid-cols-2"
-        noValidate
-        onSubmit={(e) => {
-          e.preventDefault()
-          const problem =
-            fieldError(t('settings.code'), checkCode(d.code, t)) ??
-            fieldError(t('settings.process'), checkLabel(d.processLabel, t, 50, false)) ??
-            fieldError(t('settings.defaultVariety'), checkLabel(d.defaultVariety, t, 30, false)) ??
-            fieldError(t('settings.defectLabel'), checkLabel(d.defectLabel, t, 20, false))
-          setError(problem)
-          if (!problem) save.mutate()
-        }}
-      >
-        <Field label={t('settings.code')} htmlFor="ln-code">
-          <input id="ln-code" className="pf-input" required maxLength={20} value={d.code} onChange={(e) => CODE_CHARS.test(e.target.value.toUpperCase()) && setD({ ...d, code: e.target.value.toUpperCase() })} autoFocus />
-        </Field>
-        <div className="pf-field">
-          <span className="pf-field__label">{t('settings.type')}</span>
-          <Segmented
-            label={t('settings.type')}
-            value={d.lineType}
-            disabled={!!d.id}
-            onChange={(v) => setD({ ...d, lineType: v })}
-            options={[
-              { value: 'RICE', label: t('reports.rice'), icon: Icon.rice },
-              { value: 'DRYER', label: t('reports.paraboil'), icon: Icon.paraboil },
-            ]}
-          />
-        </div>
-        <Field label={t('settings.process')} htmlFor="ln-process">
-          <input id="ln-process" className="pf-input" maxLength={50} value={d.processLabel} onChange={(e) => LABEL_CHARS.test(e.target.value) && setD({ ...d, processLabel: e.target.value })} />
-        </Field>
-        <Field label={t('settings.defaultVariety')} htmlFor="ln-variety">
-          <input id="ln-variety" className="pf-input" maxLength={30} value={d.defaultVariety} onChange={(e) => LABEL_CHARS.test(e.target.value) && setD({ ...d, defaultVariety: e.target.value })} />
-        </Field>
-        {d.lineType === 'DRYER' && (
-          <Field label={t('settings.defectLabel')} hint={t('settings.defectHint')} htmlFor="ln-defect">
-            <input id="ln-defect" className="pf-input" maxLength={20} value={d.defectLabel} onChange={(e) => LABEL_CHARS.test(e.target.value) && setD({ ...d, defectLabel: e.target.value })} />
-          </Field>
-        )}
-        <Field label={t('settings.order')} htmlFor="ln-order">
-          <input id="ln-order" className="pf-input pf-input--num" inputMode="numeric" value={d.sortOrder} maxLength={3} onChange={(e) => allowWholeNumber(e.target.value) && setD({ ...d, sortOrder: e.target.value })} />
-        </Field>
-        {units.length > 1 && (
-          <Field label={t('common.unit')} htmlFor="ln-unit">
-            <select id="ln-unit" className="pf-select" value={d.unitId} onChange={(e) => setD({ ...d, unitId: Number(e.target.value) })}>
-              {units.map((u) => (
-                <option key={u.id} value={u.id}>
-                  {u.name}
-                </option>
-              ))}
-            </select>
-          </Field>
-        )}
-        <label className="pf-check sm:col-span-2">
-          <Switch checked={d.active} onChange={(v) => setD({ ...d, active: v })} label={t('common.active')} />
-          {t('common.active')}
-        </label>
-        {error && (
-          <p className="pf-field__error sm:col-span-2" role="alert">
-            {error}
-          </p>
-        )}
-      </form>
-    </Modal>
-  )
-}
-
 // ------------------------------------------------------------------ pick lists
 
 function ListsTab({ masters, t }: { masters: Masters; t: TFunction }) {
+  // Varieties are kept by support for each organization (Varieties and sources screen).
   const kinds: Array<{ kind: LookupKind; title: string }> = [
-    { kind: 'VARIETY', title: t('settings.varieties') },
     { kind: 'OPERATOR', title: t('settings.operators') },
     { kind: 'SUPERVISOR', title: t('settings.supervisors') },
   ]
   return (
     <>
       <p className="pf-muted text-sm">{t('settings.listsIntro')}</p>
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+      <p className="pf-muted text-sm">{t('settings.varietiesBySupport')}</p>
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         {kinds.map((k) => (
           <LookupCard key={k.kind} kind={k.kind} title={k.title} items={masters.lookups.filter((l) => l.kind === k.kind)} t={t} />
         ))}
@@ -657,70 +438,5 @@ function LookupCard({ kind, title, items, t }: { kind: LookupKind; title: string
         </button>
       </form>
     </section>
-  )
-}
-
-// ------------------------------------------------------------------ units
-
-function UnitsTab({ masters, t }: { masters: Masters; t: TFunction }) {
-  const update = useMastersUpdate()
-  const [name, setName] = useState('')
-  const save = useMutation({
-    mutationFn: (u: { id?: number; name: string; active: boolean }) => (u.id ? api.put<Unit>(`/admin/units/${u.id}`, { name: u.name, active: u.active }) : api.post<Unit>('/admin/units', { name: u.name, active: true })),
-    onSuccess: () => {
-      void update.refresh()
-      toast.ok(t('settings.unitSaved'))
-      setName('')
-    },
-    onError: (err) => toast.error(errorMessage(err, t)),
-  })
-  return (
-    <section className="pf-card max-w-2xl">
-      <header className="pf-card__header">
-        <h2 className="pf-card__title">{t('settings.units')}</h2>
-      </header>
-      <ul className="pf-namelist">
-        {masters.units.map((u) => (
-          <UnitRow key={u.id} unit={u} onSave={(n, a) => save.mutate({ id: u.id, name: n, active: a })} t={t} />
-        ))}
-      </ul>
-      <form
-        className="flex gap-2 border-t border-[var(--pf-line)] p-[var(--pf-card-pad)]"
-        onSubmit={(e) => {
-          e.preventDefault()
-          if (!name.trim()) return
-          const problem = checkLabel(name, t, 50)
-          if (problem) return void toast.error(problem)
-          save.mutate({ name: name.trim(), active: true })
-        }}
-      >
-        <input className="pf-input pf-input--sm" placeholder={t('settings.addUnit')} aria-label={t('settings.addUnit')} value={name} onChange={(e) => LABEL_CHARS.test(e.target.value) && setName(e.target.value)} maxLength={50} />
-        <button type="submit" className="pf-btn pf-btn--sm" disabled={!name.trim() || save.isPending}>
-          <Icon.add aria-hidden /> {t('common.add')}
-        </button>
-      </form>
-    </section>
-  )
-}
-
-function UnitRow({ unit, onSave, t }: { unit: Unit; onSave: (name: string, active: boolean) => void; t: TFunction }): ReactNode {
-  const [name, setName] = useState(unit.name)
-  return (
-    <li>
-      <span className="pf-chip pf-chip--primary">
-        <Icon.unit aria-hidden />
-      </span>
-      <input className="pf-input pf-input--sm flex-1" value={name} onChange={(e) => LABEL_CHARS.test(e.target.value) && setName(e.target.value)} aria-label={t('common.name')} maxLength={50} />
-      {name.trim() && name !== unit.name && (
-        <button type="button" className="pf-btn pf-btn--primary pf-btn--sm" onClick={() => {
-            const problem = checkLabel(name, t, 50)
-            if (problem) toast.error(problem)
-            else onSave(name.trim(), unit.active)
-          }}>
-          <Icon.check aria-hidden /> {t('common.save')}
-        </button>
-      )}
-      <Switch checked={unit.active} onChange={(v) => onSave(unit.name, v)} label={`${unit.name} ${t('common.active')}`} />
-    </li>
   )
 }

@@ -14,12 +14,14 @@ import { ConfirmDialog, DateStepper, Empty, errorMessage, Field, PageHeader, Seg
 import { accept, allowTime } from '../lib/validation'
 import { api, ApiError } from '../lib/api'
 import { useAutosave, type BuildResult } from '../lib/autosave'
+import { LineTracker } from '../lib/lineSaves'
 import { formatDate, isISODate, normalizeTime, shiftOrder, todayISO } from '../lib/dates'
 import { useLeaveGuard } from '../lib/hooks'
-import { activeUnits, linesOf, lookupNames, RICE_GROUPS, riceGroupLabel, riceLabel, riceShortLabel, useMasters } from '../lib/masters'
+import { activeUnits, linesOf, lookupNames, RICE_GROUPS, riceGroupLabel, riceLabel, riceShortLabel, sourcesOf, tidySources, useMasters } from '../lib/masters'
+import { SourcePicker } from '../components/SourcePicker'
 import { downloadExcel, downloadPdf } from '../lib/exports'
 import { average, breach, fmt, limitBook, parseValue, type LimitLookup } from '../lib/quality'
-import type { Audit, Line, Limit, Param, ReportStatus, RiceLine, RiceReport, RiceReportRequest, Shift } from '../lib/types'
+import type { Audit, Line, Limit, Param, ReportStatus, RiceLine, RiceReport, RiceReportRequest, Shift, SourceChoice } from '../lib/types'
 
 const NIGHT_TIMES = ['21:00', '00:00', '03:00', '06:00']
 const BROKEN_KEYS = ['brownRiceBroken', 'vta1Broken', 'vta2Broken', 'vta3Broken']
@@ -34,6 +36,8 @@ const MOISTURE_KEYS = ['mc', 'kett']
 interface RowForm {
   time: string
   values: Record<string, string>
+  /** Sources of the not-mixed readings; undefined until the reading is first typed (it then copies the one before). */
+  sources?: SourceChoice
 }
 interface LineForm {
   varietyLabel: string
@@ -52,6 +56,20 @@ const metaOf = (r: RiceReport): Meta => ({ id: r.id, status: r.status, audit: r.
 const text = (v: number | null | undefined) => (v === null || v === undefined ? '' : fmt(v))
 const hasValues = (row: RowForm | undefined) => !!row && Object.values(row.values).some((v) => parseValue(v).value !== null)
 
+/**
+ * The source choice a new reading starts with: that of the latest earlier reading of the same line (so a source
+ * that is out of use stays out until the QC person changes it), or mixed.
+ */
+function inheritedSources(rows: RowForm[], time: string, night: boolean): SourceChoice {
+  let best: RowForm | undefined
+  for (const r of rows) {
+    const rt = normalizeTime(r.time)
+    if (!rt || !hasValues(r) || shiftOrder(rt, night) >= shiftOrder(time, night)) continue
+    if (!best || shiftOrder(rt, night) > shiftOrder(normalizeTime(best.time)!, night)) best = r
+  }
+  return best?.sources ?? (best ? inheritedSources(rows, normalizeTime(best.time)!, night) : {})
+}
+
 function toForm(report: RiceReport | null, lines: Line[], dayTimes: string[], shift: Shift): Form {
   const night = shift === 'NIGHT'
   const defaults = night ? NIGHT_TIMES : dayTimes
@@ -66,7 +84,7 @@ function toForm(report: RiceReport | null, lines: Line[], dayTimes: string[], sh
         const reading = saved?.readings.find((r) => r.time === time)
         const values: Record<string, string> = {}
         for (const [k, v] of Object.entries(reading?.values ?? {})) values[k] = text(v)
-        return { time, values }
+        return { time, values, sources: reading ? { ...(reading.sources ?? {}) } : undefined }
       }),
     }
   }
@@ -112,6 +130,9 @@ export default function RiceEntryPage() {
   const meta = current?.meta ?? null
   const locked = meta?.status === 'SUBMITTED'
   const readOnly = !canEdit || locked
+  // Each rice mill is saved and submitted on its own (several QC people can share one report).
+  const tracker = useRef(new LineTracker()).current
+  const lineLocked = (lineId: number) => tracker.locked(lineId)
   const step: Step = locked ? 3 : stepParam === 1 || stepParam === 3 ? stepParam : 2
 
   // The version of the report on this screen, updated the moment a save answers (a ref, so a save that follows
@@ -122,11 +143,11 @@ export default function RiceEntryPage() {
     void report.refetch().then(() => setLoaded(null))
   }
 
-  const build = (): BuildResult<RiceReportRequest> => {
-    if (!current || unitId === null) return null
+  /** Every line of the form as it would be sent (or the first problem that stops a save). */
+  const buildLines = (form: Form): RiceLine[] | { error: string } => {
     const out: RiceLine[] = []
     for (const line of lines) {
-      const f = current.form[line.id]
+      const f = form[line.id]
       if (!f) continue
       const readings: RiceLine['readings'] = []
       const seen = new Set<string>()
@@ -144,19 +165,34 @@ export default function RiceEntryPage() {
         if (!time) return { error: t('rice.timeMissing', { line: line.code }) }
         if (seen.has(time)) return { error: t('rice.duplicateTime', { time, line: line.code }) }
         seen.add(time)
-        readings.push({ time, values })
+        const sources = tidySources(masters.data, row.sources ?? inheritedSources(f.rows, time, night))
+        readings.push({ time, values, ...(Object.keys(sources).length ? { sources } : {}) })
       }
       const y = parseValue(f.yielding)
       if (y.invalid) return { error: t('validation.fixYielding', { line: line.code }) }
       out.push({ lineId: line.id, varietyLabel: f.varietyLabel.trim() || null, yielding: y.value, readings })
     }
-    const hasContent = out.some((l) => l.readings.length > 0 || l.yielding !== null)
-    if (!hasContent && !current.meta) return null
-    return { request: { unitId, reportDate: date, shift, lines: out, version: versionRef.current } }
+    return out
+  }
+
+  /** Starts tracking a report as loaded (its lines as the screen would send them, and their versions). */
+  const track = (res: RiceReport | null, form: Form) => {
+    const built = buildLines(form)
+    tracker.load(Array.isArray(built) ? built : [], res?.lines ?? [])
+  }
+
+  const build = (): BuildResult<RiceReportRequest> => {
+    if (!current || unitId === null) return null
+    const built = buildLines(current.form)
+    if (!Array.isArray(built)) return built
+    const changed = tracker.changed(built)
+    if (changed.length === 0) return null
+    return { request: { unitId, reportDate: date, shift, lines: changed, version: versionRef.current } }
   }
 
   const onSaved = (res: RiceReport) => {
     versionRef.current = res.version
+    tracker.afterSave(res.lines)
     queryClient.setQueryData(['rice-report', res.unitId, res.reportDate, res.shift], res)
     const savedKey = `${res.unitId}|${res.reportDate}|${res.shift}`
     setLoaded((prev) => (prev && prev.key === savedKey ? { ...prev, meta: metaOf(res) } : prev))
@@ -178,8 +214,12 @@ export default function RiceEntryPage() {
   useEffect(() => {
     if (!report.isSuccess || !masters.data || unitId === null || loaded?.key === key) return
     versionRef.current = report.data?.version ?? null
-    setLoaded({ key, form: toForm(report.data, lines, masters.data.riceTimes, shift), meta: report.data ? metaOf(report.data) : null })
+    const form = toForm(report.data, lines, masters.data.riceTimes, shift)
+    track(report.data, form)
+    setLoaded({ key, form, meta: report.data ? metaOf(report.data) : null })
     reset()
+    // track() only reads the lines and masters already listed here
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [report.isSuccess, report.data, masters.data, unitId, key, loaded?.key, lines, shift, reset])
 
   // ---------------------------------------------------------------- what has been entered
@@ -225,6 +265,9 @@ export default function RiceEntryPage() {
   }, [current, lines.length, sel?.key, key, firstOpen])
   const selLine = lines.find((l) => l.id === sel?.lineId) ?? lines[0]
   const selTime = sel?.time ?? times[0]
+  // A submitted rice mill stays locked while the others of the report can still be recorded.
+  const selLocked = !!selLine && lineLocked(selLine.id)
+  const lineReadOnly = readOnly || selLocked
 
   const update = useCallback(
     (lineId: number, fn: (line: LineForm) => LineForm) => {
@@ -233,17 +276,33 @@ export default function RiceEntryPage() {
     },
     [touch],
   )
-  const setValue = (paramKey: string, value: string) => {
+  /** Changes the reading being typed; its source choice is fixed (copied from the reading before) on the first change. */
+  const changeRow = (fn: (row: RowForm) => RowForm) => {
     if (!selLine || !selTime) return
     update(selLine.id, (line) => {
       const idx = line.rows.findIndex((r) => normalizeTime(r.time) === selTime)
-      const rows = idx >= 0 ? line.rows.map((r, i) => (i === idx ? { ...r, values: { ...r.values, [paramKey]: value } } : r)) : [...line.rows, { time: selTime, values: { [paramKey]: value } }]
+      const row = idx >= 0 ? line.rows[idx] : { time: selTime, values: {} }
+      const next = fn({ ...row, sources: row.sources ?? inheritedSources(line.rows, selTime, night) })
+      const rows = idx >= 0 ? line.rows.map((r, i) => (i === idx ? next : r)) : [...line.rows, next]
       return { ...line, rows }
     })
   }
+  const setValue = (paramKey: string, value: string) => changeRow((r) => ({ ...r, values: { ...r.values, [paramKey]: value } }))
+  const setSources = (paramKey: string, names: string[] | undefined) =>
+    changeRow((r) => {
+      const sources = { ...(r.sources ?? {}) }
+      if (names) sources[paramKey] = names
+      else delete sources[paramKey]
+      return { ...r, sources }
+    })
+  /** The sources shown for a reading: its own choice, or (not typed yet) the one it will start with. */
+  const sourcesFor = (lineId: number, time: string): SourceChoice => {
+    const row = rowOf(lineId, time)
+    return row?.sources ?? inheritedSources(current?.form[lineId]?.rows ?? [], time, night)
+  }
   const clearReading = () => {
     if (!selLine || !selTime) return
-    update(selLine.id, (line) => ({ ...line, rows: line.rows.map((r) => (normalizeTime(r.time) === selTime ? { ...r, values: {} } : r)) }))
+    update(selLine.id, (line) => ({ ...line, rows: line.rows.map((r) => (normalizeTime(r.time) === selTime ? { ...r, values: {}, sources: undefined } : r)) }))
   }
   const addTime = (raw: string) => {
     const time = normalizeTime(raw)
@@ -327,7 +386,9 @@ export default function RiceEntryPage() {
   const replaceWith = (res: RiceReport) => {
     versionRef.current = res.version
     queryClient.setQueryData(['rice-report', res.unitId, res.reportDate, res.shift], res)
-    setLoaded({ key, form: toForm(res, lines, masters.data?.riceTimes ?? [], shift), meta: metaOf(res) })
+    const form = toForm(res, lines, masters.data?.riceTimes ?? [], shift)
+    track(res, form)
+    setLoaded({ key, form, meta: metaOf(res) })
     reset()
     void queryClient.invalidateQueries({ queryKey: ['reports'] })
     void queryClient.invalidateQueries({ queryKey: ['dashboard'] })
@@ -340,7 +401,8 @@ export default function RiceEntryPage() {
     if (ok) {
       queryClient.setQueryData(['rice-report', unitId, date, shift], null)
       versionRef.current = null
-      setLoaded({ key, form: toForm(null, lines, masters.data?.riceTimes ?? [], shift), meta: null })
+      // Someone limited to some rice mills clears only theirs; the rest of the report may still be there.
+      void report.refetch().then(() => setLoaded(null))
       reset()
       void queryClient.invalidateQueries({ queryKey: ['reports'] })
     }
@@ -504,11 +566,24 @@ export default function RiceEntryPage() {
                   <button key={l.id} type="button" role="radio" aria-checked={l.id === selLine.id} className="pf-line-picker__btn" onClick={() => setSel({ key, lineId: l.id, time: selTime })}>
                     <span className="pf-line-picker__code">{l.code}</span>
                     <span className="pf-line-picker__sub">{current.form[l.id]?.varietyLabel || l.defaultVariety || ''}</span>
-                    {done(l.id, selTime) && <Icon.check aria-hidden className="pf-line-picker__done" />}
+                    {lineLocked(l.id) ? (
+                      <Icon.lock aria-label={t('lineState.submitted')} className="pf-line-picker__done" />
+                    ) : (
+                      done(l.id, selTime) && <Icon.check aria-hidden className="pf-line-picker__done" />
+                    )}
                   </button>
                 ))}
               </div>
             </div>
+
+            {selLocked && (
+              <div className="pf-alert" role="status">
+                <Icon.lock aria-hidden />
+                <div className="pf-alert__body">
+                  {t('lineState.lockedNote', { line: selLine.code, name: tracker.state(selLine.id)?.submittedBy ?? '' })}
+                </div>
+              </div>
+            )}
 
             <div className="pf-reading-grid">
               <div className="pf-field">
@@ -519,7 +594,7 @@ export default function RiceEntryPage() {
                   id="rice-variety"
                   className="pf-select pf-select--lg"
                   value={current.form[selLine.id]?.varietyLabel ?? ''}
-                  disabled={readOnly}
+                  disabled={lineReadOnly}
                   onChange={(e) => update(selLine.id, (l) => ({ ...l, varietyLabel: e.target.value }))}
                 >
                   <option value="">{t('wizard.select')}</option>
@@ -538,7 +613,7 @@ export default function RiceEntryPage() {
                 unit="%"
                 range={null}
                 hint={t('riceWizard.yieldingHint')}
-                readOnly={readOnly}
+                readOnly={lineReadOnly}
               />
             </div>
 
@@ -571,7 +646,7 @@ export default function RiceEntryPage() {
 
             <BreachBar items={breachesOf(selLine.id, rowOf(selLine.id, selTime))} />
 
-            {!readOnly && (
+            {!readOnly && !selLocked && (
               <div className="pf-wizard-actions">
                 <button type="button" className="pf-btn pf-btn--ghost pf-btn--lg" onClick={clearReading} disabled={!done(selLine.id, selTime)}>
                   {t('wizard.clear')}
@@ -785,7 +860,7 @@ export default function RiceEntryPage() {
               </span>
             </div>
             {lines.map((l) => (
-              <RiceSheet key={l.id} line={l} form={current.form[l.id]} times={times} params={params} limits={limits} t={t} onOpen={readOnly ? undefined : (time) => openCell(l.id, time)} />
+              <RiceSheet key={l.id} line={l} form={current.form[l.id]} times={times} params={params} limits={limits} t={t} onOpen={readOnly || lineLocked(l.id) ? undefined : (time) => openCell(l.id, time)} />
             ))}
             {!readOnly && <p className="pf-muted text-[length:var(--pf-text-sm)]">{t('riceWizard.clickHint')}</p>}
           </section>
@@ -816,7 +891,7 @@ export default function RiceEntryPage() {
     const p = paramOf.get(k)
     if (!p || !selLine || !selTime) return null
     const range = limits(selLine.id, k)
-    return (
+    const field = (
       <ReadingField
         key={k}
         id={`rice-${k}`}
@@ -826,8 +901,22 @@ export default function RiceEntryPage() {
         unit="%"
         range={range}
         hint={range ? limitHint(t, range, selLine.code, ownLimit(masters.data?.limits ?? [], selLine.id, k)) : ''}
-        readOnly={readOnly}
+        readOnly={lineReadOnly}
       />
+    )
+    if (!p.sourced) return field
+    return (
+      <div key={k} className="pf-reading-cell">
+        {field}
+        <SourcePicker
+          id={`rice-${k}-sources`}
+          label={riceLabel(t, p)}
+          sources={sourcesOf(masters.data, k)}
+          value={sourcesFor(selLine.id, selTime)[k]}
+          onChange={(names) => setSources(k, names)}
+          readOnly={lineReadOnly}
+        />
+      </div>
     )
   }
 }
@@ -937,8 +1026,16 @@ function RiceSheet(props: { line: Line; form: LineForm | undefined; times: strin
                 {params.map((p) => {
                   const v = parseValue(r.values[p.key]).value
                   const flag = breach(limits(line.id, p.key), v)
+                  const from = v === null ? undefined : r.sources?.[p.key]
                   return (
-                    <td key={p.key} data-flag={flag ? '' : undefined} className={props.onOpen ? 'pf-daytable__click' : undefined} onClick={() => props.onOpen?.(normalizeTime(r.time)!)}>
+                    <td
+                      key={p.key}
+                      data-flag={flag ? '' : undefined}
+                      data-not-mixed={from?.length ? '' : undefined}
+                      title={from?.length ? t('sources.cellTip', { names: from.join(', ') }) : undefined}
+                      className={props.onOpen ? 'pf-daytable__click' : undefined}
+                      onClick={() => props.onOpen?.(normalizeTime(r.time)!)}
+                    >
                       {v === null ? '–' : fmt(v)}
                     </td>
                   )

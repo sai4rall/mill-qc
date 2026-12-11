@@ -1330,7 +1330,7 @@ input[type="date"].pf-input::-webkit-calendar-picker-indicator { cursor: pointer
 
 /* A secret shown once (a generated password). */
 .pf-secret { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--pf-space-3); padding: var(--pf-space-3) var(--pf-space-4); border: 1px dashed var(--pf-line-strong); border-radius: var(--pf-radius-md); background: var(--pf-surface-2); }
-.pf-secret code { font-size: var(--pf-text-xl); font-weight: 700; letter-spacing: 0.05em; user-select: all; }
+.pf-secret code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; font-size: var(--pf-text-xl); font-weight: 600; letter-spacing: 0.08em; user-select: all; }
 
 /* ================================================================== charts */
 /* Rules: 2px lines, hairline solid grid, the acceptable range as a soft band, a crosshair tooltip listing
@@ -1705,3 +1705,50 @@ input[type="date"].pf-input::-webkit-calendar-picker-indicator { cursor: pointer
 @media (max-width: 640px) {
   .pf-wrap-choices .pf-seg { flex-wrap: wrap; overflow: visible; max-width: 100%; }
 }
+
+/* ================================================================== rice sample sources
+ * <button class="pf-source" data-not-mixed>  under a reading: "Mixed", or the sources the sample came from.
+ * Not mixed = amber (warn tokens), so it never reads as out of limit (red).
+ */
+.pf-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  min-height: 1.75rem;
+  padding: 0 0.5rem;
+  border: 1px dashed var(--pf-line-strong);
+  border-radius: var(--pf-radius-control);
+  background: transparent;
+  color: var(--pf-ink-muted);
+  font-size: var(--pf-text-xs);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.pf-source:hover { background: var(--pf-surface-2); }
+.pf-source:focus-visible { outline: 2px solid var(--pf-focus, var(--pf-primary)); outline-offset: 2px; }
+.pf-source[data-not-mixed] { border-style: solid; border-color: var(--pf-warn); background: var(--pf-warn-soft); color: var(--pf-warn-soft-ink); }
+.pf-source--static { cursor: default; }
+.pf-source--static:hover { background: transparent; }
+.pf-source--static[data-not-mixed]:hover { background: var(--pf-warn-soft); }
+.pf-reading-cell { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+
+/* Report sheet: a reading whose sample was not mixed (amber), and the list of sources under the line. */
+.pf-sheet td[data-not-mixed]:not([data-flag]) { background: var(--pf-warn-soft); color: var(--pf-warn-soft-ink); font-weight: 700; box-shadow: inset 0 0 0 2px var(--pf-warn); }
+.pf-sheet td[data-not-mixed][data-flag] { box-shadow: inset 0 0 0 3px var(--pf-warn); }
+/* "Source" row under a rice reading: "Mixed" in small muted text, sources of a not-mixed sample in amber. */
+.pf-sheet tr.pf-sheet__source-row > * { padding-top: 2px; padding-bottom: 4px; font-size: var(--pf-text-xs); font-weight: 400; color: var(--pf-ink-muted); background: var(--pf-surface-2); white-space: normal; line-height: 1.25; }
+.pf-sheet tr.pf-sheet__source-row > th { font-style: italic; }
+.pf-sheet tr.pf-sheet__source-row > td[data-not-mixed] { background: var(--pf-warn-soft); color: var(--pf-warn-soft-ink); font-weight: 700; box-shadow: none; }
+.pf-sheet__legend { display: inline-flex; align-items: center; gap: 6px; font-size: var(--pf-text-xs); color: var(--pf-ink-muted); }
+.pf-sheet__legend-swatch { width: 0.875rem; height: 0.875rem; border-radius: 3px; background: var(--pf-warn-soft); box-shadow: inset 0 0 0 2px var(--pf-warn); }
+.pf-daytable td[data-not-mixed]:not([data-flag]) { background: var(--pf-warn-soft); color: var(--pf-warn-soft-ink); font-weight: 700; box-shadow: inset 0 0 0 2px var(--pf-warn); }
+.pf-daytable td[data-not-mixed][data-flag] { box-shadow: inset 0 0 0 3px var(--pf-warn); }
+.pf-source--empty { border-style: dashed; color: var(--pf-ink-faint); font-weight: 500; }
+
+/* Users → where a QC supervisor, viewer or sample collector works: one unit, all of it or some rice mills / dryer lines. */
+.pf-assign { display: flex; flex-direction: column; gap: var(--pf-space-2); margin: 0; padding: 0; border: 0; min-width: 0; }
+.pf-assign__lines { display: flex; flex-wrap: wrap; gap: var(--pf-space-4); padding: var(--pf-space-3); border: 1px solid var(--pf-line-soft); border-radius: var(--pf-radius-control); background: var(--pf-surface-2); }
+.pf-assign__group { display: flex; flex-direction: column; gap: var(--pf-space-2); min-width: 8rem; }
+.pf-assign__group-title { font-size: var(--pf-text-xs); font-weight: 700; color: var(--pf-ink-muted); text-transform: uppercase; letter-spacing: 0.04em; }

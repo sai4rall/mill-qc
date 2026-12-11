@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { Navigate, useLocation } from 'react-router-dom'
 import { toast } from '../components/toast'
 import { isLang } from '../i18n'
-import { api, getActiveOrg, getToken, logoutOnServer, PASSWORD_CHANGE_EVENT, setActiveOrg, setToken, UNAUTHORIZED_EVENT } from '../lib/api'
+import { api, getActiveOrg, getToken, logoutOnServer, PASSWORD_CHANGE_EVENT, setActiveOrg, setToken, syncFromStorage, UNAUTHORIZED_EVENT } from '../lib/api'
 import type { Lang, LoginResponse, Screen, UserInfo } from '../lib/types'
 import { ForcedPasswordChange } from '../components/PasswordForm'
 
@@ -41,16 +41,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const { i18n, t } = useTranslation()
   const [user, setUser] = useState<UserInfo | null>(null)
   const [ready, setReady] = useState(() => !getToken())
-  const [opened, setOpened] = useState<{ id: number; name: string } | null>(() => {
-    const id = getActiveOrg()
-    let name = ''
-    try {
-      name = localStorage.getItem('pf.orgName') ?? ''
-    } catch {
-      name = ''
-    }
-    return id ? { id, name } : null
-  })
+  const [opened, setOpened] = useState<{ id: number; name: string } | null>(readOpened)
   // A language chosen on the sign-in screen wins over the one stored on the account.
   const choseBeforeLogin = useRef<{ language?: Lang }>({})
 
@@ -108,21 +99,46 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const onPasswordChange = () => {
       setUser((current) => (current ? { ...current, mustChangePassword: true } : current))
     }
-    // Signed out in another tab of this browser: sign out here too.
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === TOKEN_STORAGE_KEY && !e.newValue) {
-        setToken(null)
+    // One sign-in for every tab of this browser (the server allows one session per account):
+    // signed out in another tab → signed out here; signed in (or as someone else) there → the same here.
+    let seq = 0
+    const follow = () => {
+      if (!syncFromStorage()) return
+      const mine = ++seq
+      queryClient.clear()
+      if (!getToken()) {
         setUser(null)
-        queryClient.clear()
+        setOpened(null)
+        return
       }
+      api
+        .get<UserInfo>('/auth/me')
+        .then((me) => {
+          if (mine !== seq) return
+          setOpened(readOpened())
+          setUser(me)
+          setReady(true)
+        })
+        .catch(() => {
+          if (mine === seq) setUser(null)
+        })
+    }
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === TOKEN_STORAGE_KEY || e.key === null) follow()
+    }
+    // A tab the browser put to sleep misses storage events: check again when it is shown.
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') follow()
     }
     window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized)
     window.addEventListener(PASSWORD_CHANGE_EVENT, onPasswordChange)
     window.addEventListener('storage', onStorage)
+    document.addEventListener('visibilitychange', onVisible)
     return () => {
       window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized)
       window.removeEventListener(PASSWORD_CHANGE_EVENT, onPasswordChange)
       window.removeEventListener('storage', onStorage)
+      document.removeEventListener('visibilitychange', onVisible)
     }
   }, [queryClient, t])
 
@@ -250,6 +266,18 @@ export function useAuth(): AuthContextValue {
   return ctx
 }
 
+/** The organization a dev admin or support user has open, as stored for every tab. */
+function readOpened(): { id: number; name: string } | null {
+  const id = getActiveOrg()
+  let name = ''
+  try {
+    name = localStorage.getItem('pf.orgName') ?? ''
+  } catch {
+    name = ''
+  }
+  return id ? { id, name } : null
+}
+
 const TOKEN_STORAGE_KEY = 'pf.token'
 const ACTIVITY_KEY = 'pf.lastActivity'
 let lastActivityLocal = Date.now()
@@ -293,6 +321,7 @@ export function homeFor(can: (s: Screen) => boolean): string | null {
     ['SAMPLE_COLLECTION', '/samples/collect'],
     ['SAMPLES', '/samples'],
     ['SAMPLE_REPORT', '/samples/report'],
+    ['CATALOG', '/catalog'],
   ]
   return order.find(([s]) => can(s))?.[1] ?? null
 }

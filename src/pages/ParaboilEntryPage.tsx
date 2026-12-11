@@ -14,6 +14,7 @@ import { ConfirmDialog, DateStepper, Empty, errorMessage, Field, PageHeader, Ske
 import { accept, allowTime, checkLabel, FREE_TEXT_CHARS, NUMBERING_CHARS } from '../lib/validation'
 import { api, ApiError } from '../lib/api'
 import { useAutosave, type BuildResult } from '../lib/autosave'
+import { LineTracker } from '../lib/lineSaves'
 import { formatDate, isISODate, normalizeTime, todayISO } from '../lib/dates'
 import { useLeaveGuard } from '../lib/hooks'
 import { activeUnits, dryerLabel, linesOf, lookupNames, useMasters, type DryerTextKey } from '../lib/masters'
@@ -130,6 +131,9 @@ export default function ParaboilEntryPage() {
   const meta = current?.meta ?? null
   const locked = meta?.status === 'SUBMITTED'
   const readOnly = !canEdit || locked
+  // Each dryer line is saved and submitted on its own (several QC people can share one report).
+  const tracker = useRef(new LineTracker()).current
+  const lineLocked = (lineId: number) => tracker.locked(lineId)
   const step: Step = locked ? 3 : stepParam === 1 || stepParam === 3 ? stepParam : 2
 
   // The version of the report on this screen, updated the moment a save answers (see the rice page).
@@ -144,11 +148,11 @@ export default function ParaboilEntryPage() {
     return NUMBERING_CHARS.test(v) && /^[\p{L}\p{N}]/u.test(v) ? null : t('validation.numbering')
   }
 
-  const build = (): BuildResult<DryerReportRequest> => {
-    if (!current || unitId === null) return null
+  /** Every dryer line of the form as it would be sent (or the first problem that stops a save). */
+  const buildSections = (form: Form): DryerSection[] | { error: string } => {
     const sections: DryerSection[] = []
     for (const line of lines) {
-      const rows = (current.form[line.id] ?? []).filter(entered)
+      const rows = (form[line.id] ?? []).filter(entered)
       const out: DryerSection['rows'] = []
       for (let i = 0; i < rows.length; i++) {
         const r = rows[i]
@@ -178,12 +182,27 @@ export default function ParaboilEntryPage() {
       }
       sections.push({ lineId: line.id, rows: out })
     }
-    if (!sections.some((s) => s.rows.length > 0) && !current.meta) return null
-    return { request: { unitId, reportDate: date, sections, version: versionRef.current } }
+    return sections
+  }
+
+  /** Starts tracking a report as loaded (its lines as the screen would send them, and their versions). */
+  const track = (res: DryerReport | null, form: Form) => {
+    const built = buildSections(form)
+    tracker.load(Array.isArray(built) ? built : [], res?.sections ?? [])
+  }
+
+  const build = (): BuildResult<DryerReportRequest> => {
+    if (!current || unitId === null) return null
+    const built = buildSections(current.form)
+    if (!Array.isArray(built)) return built
+    const changed = tracker.changed(built)
+    if (changed.length === 0) return null
+    return { request: { unitId, reportDate: date, sections: changed, version: versionRef.current } }
   }
 
   const onSaved = (res: DryerReport) => {
     versionRef.current = res.version
+    tracker.afterSave(res.sections)
     queryClient.setQueryData(['dryer-report', res.unitId, res.reportDate], res)
     const savedKey = `${res.unitId}|${res.reportDate}`
     setLoaded((prev) => (prev && prev.key === savedKey ? { ...prev, meta: metaOf(res) } : prev))
@@ -205,8 +224,12 @@ export default function ParaboilEntryPage() {
   useEffect(() => {
     if (!report.isSuccess || !masters.data || unitId === null || loaded?.key === key) return
     versionRef.current = report.data?.version ?? null
-    setLoaded({ key, form: toForm(report.data, lines), meta: report.data ? metaOf(report.data) : null })
+    const form = toForm(report.data, lines)
+    track(report.data, form)
+    setLoaded({ key, form, meta: report.data ? metaOf(report.data) : null })
     reset()
+    // track() only reads the lines and masters already listed here
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [report.isSuccess, report.data, masters.data, unitId, key, loaded?.key, lines, reset])
 
   // ---------------------------------------------------------------- batches
@@ -238,6 +261,9 @@ export default function ParaboilEntryPage() {
     }
   }, [current, lines, sel?.key, key])
   const selLine = lines.find((l) => l.id === sel?.lineId) ?? lines[0]
+  // A submitted dryer line stays locked while the others of the report can still be recorded.
+  const selLocked = !!selLine && lineLocked(selLine.id)
+  const lineReadOnly = readOnly || selLocked
   const rows = selLine ? current?.form[selLine.id] ?? [] : []
   const selIndex = Math.min(sel?.index ?? rows.length - 1, Math.max(0, rows.length - 1))
   const row = rows[selIndex]
@@ -335,7 +361,9 @@ export default function ParaboilEntryPage() {
   const replaceWith = (res: DryerReport) => {
     versionRef.current = res.version
     queryClient.setQueryData(['dryer-report', res.unitId, res.reportDate], res)
-    setLoaded({ key, form: toForm(res, lines), meta: metaOf(res) })
+    const form = toForm(res, lines)
+    track(res, form)
+    setLoaded({ key, form, meta: metaOf(res) })
     reset()
     void queryClient.invalidateQueries({ queryKey: ['reports'] })
     void queryClient.invalidateQueries({ queryKey: ['dashboard'] })
@@ -348,7 +376,8 @@ export default function ParaboilEntryPage() {
     if (ok) {
       queryClient.setQueryData(['dryer-report', unitId, date], null)
       versionRef.current = null
-      setLoaded({ key, form: toForm(null, lines), meta: null })
+      // Someone limited to some dryer lines clears only theirs; the rest of the report may still be there.
+      void report.refetch().then(() => setLoaded(null))
       reset()
       void queryClient.invalidateQueries({ queryKey: ['reports'] })
     }
@@ -495,7 +524,9 @@ export default function ParaboilEntryPage() {
               <div className="pf-line-picker" role="radiogroup" aria-label={t('paraboilWizard.dryerLine')}>
                 {lines.map((l) => (
                   <button key={l.id} type="button" role="radio" aria-checked={l.id === selLine.id} className="pf-line-picker__btn" data-stack onClick={() => selectLine(l.id)}>
-                    <span className="pf-line-picker__code">{l.code}</span>
+                    <span className="pf-line-picker__code">
+                      {l.code} {lineLocked(l.id) && <Icon.lock aria-label={t('lineState.submitted')} width={14} height={14} />}
+                    </span>
                     <span className="pf-line-picker__sub">
                       {l.processLabel ? `${l.processLabel.replace(/\s+process$/i, '')} · ` : ''}
                       {t('paraboilWizard.today', { count: batchesOf(l.id).length })}
@@ -505,31 +536,38 @@ export default function ParaboilEntryPage() {
               </div>
             </div>
 
+            {selLocked && (
+              <div className="pf-alert" role="status">
+                <Icon.lock aria-hidden />
+                <div className="pf-alert__body">{t('lineState.lockedNote', { line: selLine.code, name: tracker.state(selLine.id)?.submittedBy ?? '' })}</div>
+              </div>
+            )}
+
             <div className="pf-wizard-section">
               <span className="pf-wizard-section__caps">{t('paraboilWizard.details')}</span>
               <div className="pf-reading-grid">
-                <TextBox id="pb-time" label={t('cols.time')} value={row.time} placeholder="hh:mm" readOnly={readOnly} allowed={allowTime} maxLength={5} inputMode="numeric" refusedHint={t('validation.timeTyping')} onChange={(v) => setField('time', v)} onBlur={() => normalizeTime(row.time) && normalizeTime(row.time) !== row.time && setField('time', normalizeTime(row.time)!)}>
-                  {!readOnly && (
+                <TextBox id="pb-time" label={t('cols.time')} value={row.time} placeholder="hh:mm" readOnly={lineReadOnly} allowed={allowTime} maxLength={5} inputMode="numeric" refusedHint={t('validation.timeTyping')} onChange={(v) => setField('time', v)} onBlur={() => normalizeTime(row.time) && normalizeTime(row.time) !== row.time && setField('time', normalizeTime(row.time)!)}>
+                  {!lineReadOnly && (
                     <button type="button" className="pf-hint-link" onClick={() => setField('time', nowHHMM())}>
                       {t('paraboilWizard.now', { time: nowHHMM() })}
                     </button>
                   )}
                 </TextBox>
-                <TextBox id="pb-batch" label={t('cols.batchNo')} value={row.batchNo} placeholder={nextBatchNo(last?.batchNo) || ''} readOnly={readOnly} allowed={NUMBERING_CHARS} maxLength={20} refusedHint={t('validation.numbering')} onChange={(v) => setField('batchNo', v)}>
+                <TextBox id="pb-batch" label={t('cols.batchNo')} value={row.batchNo} placeholder={nextBatchNo(last?.batchNo) || ''} readOnly={lineReadOnly} allowed={NUMBERING_CHARS} maxLength={20} refusedHint={t('validation.numbering')} onChange={(v) => setField('batchNo', v)}>
                   {last?.batchNo && (
-                    <button type="button" className="pf-hint-link" disabled={readOnly} onClick={() => setField('batchNo', nextBatchNo(last.batchNo))}>
+                    <button type="button" className="pf-hint-link" disabled={lineReadOnly} onClick={() => setField('batchNo', nextBatchNo(last.batchNo))}>
                       {t('paraboilWizard.nextAfter', { batch: last.batchNo })}
                     </button>
                   )}
                 </TextBox>
-                <SelectBox id="pb-variety" label={t('cols.variety')} value={row.variety} options={options('VARIETY', row.variety)} readOnly={readOnly} onChange={(v) => setField('variety', v)} t={t} hint={last?.variety ? t('paraboilWizard.lastBatch', { value: last.variety }) : undefined} />
-                <TextBox id="pb-dryers" label={t('cols.dryersNo')} value={row.dryersNo} placeholder={t('paraboilWizard.eg', { value: '4' })} readOnly={readOnly} allowed={NUMBERING_CHARS} maxLength={20} refusedHint={t('validation.numbering')} onChange={(v) => setField('dryersNo', v)} />
-                <TextBox id="pb-silo" label={t('cols.siloNo')} value={row.siloNo} placeholder={t('paraboilWizard.eg', { value: '1' })} readOnly={readOnly} allowed={NUMBERING_CHARS} maxLength={20} refusedHint={t('validation.numbering')} onChange={(v) => setField('siloNo', v)} />
+                <SelectBox id="pb-variety" label={t('cols.variety')} value={row.variety} options={options('VARIETY', row.variety)} readOnly={lineReadOnly} onChange={(v) => setField('variety', v)} t={t} hint={last?.variety ? t('paraboilWizard.lastBatch', { value: last.variety }) : undefined} />
+                <TextBox id="pb-dryers" label={t('cols.dryersNo')} value={row.dryersNo} placeholder={t('paraboilWizard.eg', { value: '4' })} readOnly={lineReadOnly} allowed={NUMBERING_CHARS} maxLength={20} refusedHint={t('validation.numbering')} onChange={(v) => setField('dryersNo', v)} />
+                <TextBox id="pb-silo" label={t('cols.siloNo')} value={row.siloNo} placeholder={t('paraboilWizard.eg', { value: '1' })} readOnly={lineReadOnly} allowed={NUMBERING_CHARS} maxLength={20} refusedHint={t('validation.numbering')} onChange={(v) => setField('siloNo', v)} />
                 {paramByKey.get('batchHours') && (
-                  <ReadingField id="pb-batchHours" label={dryerLabel(t, 'batchHours', 'Batch hours')} value={row.values.batchHours ?? ''} onChange={(v) => setValue('batchHours', v)} unit={t('paraboilWizard.hrs')} range={limits(selLine.id, 'batchHours')} readOnly={readOnly} />
+                  <ReadingField id="pb-batchHours" label={dryerLabel(t, 'batchHours', 'Batch hours')} value={row.values.batchHours ?? ''} onChange={(v) => setValue('batchHours', v)} unit={t('paraboilWizard.hrs')} range={limits(selLine.id, 'batchHours')} readOnly={lineReadOnly} />
                 )}
-                <SelectBox id="pb-operator" label={t('cols.operator')} value={row.operator} options={options('OPERATOR', row.operator)} readOnly={readOnly} onChange={(v) => setField('operator', v)} t={t} hint={last?.operator ? t('paraboilWizard.lastBatch', { value: last.operator }) : undefined} />
-                <SelectBox id="pb-qc" label={t('cols.qcSupervisor')} value={row.qcSupervisor} options={options('SUPERVISOR', row.qcSupervisor)} readOnly={readOnly} onChange={(v) => setField('qcSupervisor', v)} t={t} hint={last?.qcSupervisor ? t('paraboilWizard.lastBatch', { value: last.qcSupervisor }) : undefined} />
+                <SelectBox id="pb-operator" label={t('cols.operator')} value={row.operator} options={options('OPERATOR', row.operator)} readOnly={lineReadOnly} onChange={(v) => setField('operator', v)} t={t} hint={last?.operator ? t('paraboilWizard.lastBatch', { value: last.operator }) : undefined} />
+                <SelectBox id="pb-qc" label={t('cols.qcSupervisor')} value={row.qcSupervisor} options={options('SUPERVISOR', row.qcSupervisor)} readOnly={lineReadOnly} onChange={(v) => setField('qcSupervisor', v)} t={t} hint={last?.qcSupervisor ? t('paraboilWizard.lastBatch', { value: last.qcSupervisor }) : undefined} />
               </div>
             </div>
 
@@ -552,7 +590,7 @@ export default function ParaboilEntryPage() {
                       unit="%"
                       range={range}
                       hint={limitHint(t, range, selLine.code, ownLimit(md.limits, selLine.id, k))}
-                      readOnly={readOnly}
+                      readOnly={lineReadOnly}
                     />
                   )
                 })}
@@ -563,12 +601,12 @@ export default function ParaboilEntryPage() {
               <label className="pf-field__label" htmlFor="pb-remarks">
                 {t('cols.remarks')} <span className="pf-muted font-normal">({t('paraboilWizard.optional')})</span>
               </label>
-              <textarea id="pb-remarks" className="pf-textarea pf-textarea--lg" rows={3} placeholder={t('paraboilWizard.remarksHint')} value={row.remarks} readOnly={readOnly} maxLength={200} onChange={(e) => setField('remarks', accept(e.target.value, row.remarks, FREE_TEXT_CHARS))} />
+              <textarea id="pb-remarks" className="pf-textarea pf-textarea--lg" rows={3} placeholder={t('paraboilWizard.remarksHint')} value={row.remarks} readOnly={lineReadOnly} maxLength={200} onChange={(e) => setField('remarks', accept(e.target.value, row.remarks, FREE_TEXT_CHARS))} />
             </div>
 
             <BreachBar items={breachesOf(selLine.id, row, selLine)} />
 
-            {!readOnly && (
+            {!lineReadOnly && (
               <div className="pf-wizard-actions">
                 <button type="button" className="pf-btn pf-btn--ghost pf-btn--lg" onClick={clearBatch} disabled={!entered(row)}>
                   {t('wizard.clear')}
@@ -623,7 +661,7 @@ export default function ParaboilEntryPage() {
                       {!isSel && (
                         <button type="button" className="pf-btn pf-btn--sm" onClick={() => setSel({ key, lineId: selLine.id, index: i })}>
                           <Icon.edit aria-hidden />
-                          {readOnly ? t('common.view') : t('paraboilWizard.edit')}
+                          {lineReadOnly ? t('common.view') : t('paraboilWizard.edit')}
                         </button>
                       )}
                     </li>
@@ -761,7 +799,7 @@ export default function ParaboilEntryPage() {
             limits={limits}
             t={t}
             onPreview={meta ? () => navigate(`/reports/paraboil/${meta.id}`) : undefined}
-            onOpen={readOnly ? undefined : (lineId, r) => openBatch(lineId, (current.form[lineId] ?? []).indexOf(r))}
+            onOpen={readOnly ? undefined : (lineId, r) => lineLocked(lineId) ? undefined : openBatch(lineId, (current.form[lineId] ?? []).indexOf(r))}
           />
         </>
       )}

@@ -29,7 +29,7 @@ export interface UserInfo {
   idleMinutes: number
 }
 
-export type Screen = 'DASHBOARD' | 'RICE_ENTRY' | 'RICE_REPORTS' | 'PARABOIL_ENTRY' | 'PARABOIL_REPORTS' | 'SETTINGS' | 'USERS' | 'SAMPLE_COLLECTION' | 'SAMPLES' | 'SAMPLE_REPORT'
+export type Screen = 'DASHBOARD' | 'RICE_ENTRY' | 'RICE_REPORTS' | 'PARABOIL_ENTRY' | 'PARABOIL_REPORTS' | 'SETTINGS' | 'USERS' | 'SAMPLE_COLLECTION' | 'SAMPLES' | 'SAMPLE_REPORT' | 'CATALOG'
 
 /** A sample taken from a truck, and when it was handed in at the lab. */
 export interface TruckSample {
@@ -166,7 +166,21 @@ export interface Param {
   label: string
   group: string | null
   averaged: boolean
+  /** Rice sections 3 and 4: the sample's sources are recorded. */
+  sourced: boolean
 }
+
+/** Where a rice parameter's sample can be collected from (kept by support per organization). */
+export interface Source {
+  id: number
+  parameter: string
+  name: string
+  sortOrder: number
+  active: boolean
+}
+
+/** Sources of the parameters whose sample was NOT mixed; a parameter left out was mixed (all sources). */
+export type SourceChoice = Record<string, string[]>
 
 export interface Masters {
   units: Unit[]
@@ -176,6 +190,7 @@ export interface Masters {
   riceParams: Param[]
   dryerParams: Param[]
   riceTimes: string[]
+  sources: Source[]
 }
 
 export interface Audit {
@@ -190,6 +205,16 @@ export interface Audit {
 export interface RiceReading {
   time: string
   values: Values
+  sources?: SourceChoice
+}
+
+/** The state of one line inside a report: each line is submitted (locked) and reopened on its own. */
+export interface LineState {
+  status: ReportStatus
+  submittedBy: string | null
+  submittedAt: string | null
+  updatedBy: string | null
+  updatedAt: string | null
 }
 
 export interface RiceLine {
@@ -199,6 +224,10 @@ export interface RiceLine {
   yielding: number | null
   readings: RiceReading[]
   averages?: Values
+  /** The line's version as loaded (send it back with a save of this line; null: the line had nothing yet). */
+  version?: number | null
+  /** Answers only. */
+  state?: LineState
 }
 
 export interface RiceReport {
@@ -219,8 +248,9 @@ export interface RiceReportRequest {
   unitId: number
   reportDate: string
   shift: Shift
+  /** Only the lines being saved, each with the version it was loaded at; lines left out stay as they are. */
   lines: RiceLine[]
-  /** The version loaded (null for a report not yet saved). */
+  /** The report's version loaded (null for a report not yet saved). */
   version: number | null
 }
 
@@ -244,6 +274,9 @@ export interface DryerSection {
   defectLabel?: string | null
   rows: DryerRow[]
   averages?: Values
+  /** As on a rice line: the version loaded, and (answers only) the line's state. */
+  version?: number | null
+  state?: LineState
 }
 
 export interface DryerReport {
@@ -262,8 +295,9 @@ export interface DryerReport {
 export interface DryerReportRequest {
   unitId: number
   reportDate: string
+  /** Only the lines being saved, each with the version it was loaded at; lines left out stay as they are. */
   sections: DryerSection[]
-  /** The version loaded (null for a report not yet saved). */
+  /** The report's version loaded (null for a report not yet saved). */
   version: number | null
 }
 
@@ -338,6 +372,11 @@ export interface AdminUser {
   role: Role
   active: boolean
   createdAt: string | null
+  /** The one unit the account works in; null: the whole organization (admins, and accounts not assigned yet). */
+  unitId: number | null
+  /** In that unit: every line, or only `lineIds` (rice mills and dryer lines). */
+  allLines: boolean
+  lineIds: number[]
 }
 
 export interface UserWithPassword {

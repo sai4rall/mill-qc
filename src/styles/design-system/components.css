@@ -1752,3 +1752,82 @@ input[type="date"].pf-input::-webkit-calendar-picker-indicator { cursor: pointer
 .pf-assign__lines { display: flex; flex-wrap: wrap; gap: var(--pf-space-4); padding: var(--pf-space-3); border: 1px solid var(--pf-line-soft); border-radius: var(--pf-radius-control); background: var(--pf-surface-2); }
 .pf-assign__group { display: flex; flex-direction: column; gap: var(--pf-space-2); min-width: 8rem; }
 .pf-assign__group-title { font-size: var(--pf-text-xs); font-weight: 700; color: var(--pf-ink-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+
+/* Success dialog ("payment successful" style): a green circle draws itself, then the tick; details below. */
+.pf-success {
+  align-items: center;
+  gap: var(--pf-space-3);
+  width: min(24rem, calc(100vw - 2rem));
+  padding: var(--pf-space-8) var(--pf-space-6) var(--pf-space-6);
+  text-align: center;
+}
+.pf-success__mark { width: 5.5rem; height: 5.5rem; margin-bottom: var(--pf-space-2); animation: pf-success-pop 420ms var(--pf-ease) 620ms both; }
+.pf-success__mark svg { width: 100%; height: 100%; overflow: visible; }
+.pf-success__circle {
+  fill: var(--pf-ok);
+  stroke: var(--pf-ok);
+  stroke-width: 2;
+  stroke-dasharray: 151;
+  stroke-dashoffset: 151;
+  fill-opacity: 0;
+  animation: pf-success-ring 520ms var(--pf-ease) forwards, pf-success-fill 260ms ease-out 480ms forwards;
+}
+.pf-success__tick {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 4.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 34;
+  stroke-dashoffset: 34;
+  animation: pf-success-ring 320ms var(--pf-ease) 640ms forwards;
+}
+.pf-success__title { font-size: var(--pf-text-2xl); font-weight: 700; color: var(--pf-ink); }
+.pf-success__subtitle { color: var(--pf-ink-muted); font-size: var(--pf-text-base); }
+.pf-success__details {
+  width: 100%;
+  margin: var(--pf-space-1) 0 var(--pf-space-3);
+  padding: var(--pf-space-3) var(--pf-space-4);
+  border-radius: var(--pf-radius-md, 0.75rem);
+  background: var(--pf-ok-soft);
+  color: var(--pf-ok-soft-ink);
+  font-size: var(--pf-text-sm);
+  text-align: left;
+}
+.pf-success__details ul { display: flex; flex-wrap: wrap; gap: var(--pf-space-1) var(--pf-space-2); max-height: 9rem; overflow: auto; }
+.pf-success__details li { font-weight: 600; }
+.pf-success__details li:not(:last-child)::after { content: ","; }
+.pf-success__row { display: flex; justify-content: space-between; gap: var(--pf-space-3); }
+.pf-success__row + .pf-success__row { margin-top: var(--pf-space-1); }
+.pf-success__row dt { opacity: 0.8; }
+.pf-success__row dd { font-weight: 600; text-align: right; }
+.pf-success__note { margin-top: var(--pf-space-2); opacity: 0.85; }
+@keyframes pf-success-ring { to { stroke-dashoffset: 0; } }
+@keyframes pf-success-fill { to { fill-opacity: 1; } }
+@keyframes pf-success-pop { 0% { transform: scale(1); } 45% { transform: scale(1.12); } 100% { transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) {
+  .pf-success__mark, .pf-success__circle, .pf-success__tick { animation: none; }
+  .pf-success__circle { stroke-dashoffset: 0; fill-opacity: 1; }
+  .pf-success__tick { stroke-dashoffset: 0; }
+}
+
+/* Sample list: bar for handing several samples in at the lab together. */
+.pf-bulk-bar {
+  position: sticky;
+  bottom: var(--pf-space-3);
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--pf-space-3);
+  margin: var(--pf-space-3);
+  padding: var(--pf-space-3) var(--pf-space-4);
+  border-radius: var(--pf-radius-card);
+  background: var(--pf-surface);
+  border: 1px solid var(--pf-line);
+  box-shadow: var(--pf-shadow-3);
+  animation: pf-rise var(--pf-base) var(--pf-ease);
+}
+.pf-bulk-bar__count { font-weight: 600; }
+.pf-table__select { width: 2.5rem; }

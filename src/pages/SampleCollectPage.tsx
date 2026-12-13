@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../auth/auth'
 import { Icon } from '../components/icons'
-import { toast } from '../components/toast'
+import { SuccessDialog } from '../components/SuccessDialog'
 import { Empty, errorMessage, Field, PageHeader, Skeleton, Spinner } from '../components/ui'
 import { api, ApiError } from '../lib/api'
 import { formatDateTime } from '../lib/dates'
@@ -28,6 +28,7 @@ export default function SampleCollectPage() {
   const [problem, setProblem] = useState<string | null>(null)
   const [earlier, setEarlier] = useState<{ message: string; list: EarlierSample[] } | null>(null)
   const input = useRef<HTMLInputElement>(null)
+  const [done, setDone] = useState<TruckSample | null>(null)
 
   const today = useQuery({
     queryKey: [SAMPLES_KEY, 'today'],
@@ -38,12 +39,11 @@ export default function SampleCollectPage() {
   const collect = useMutation({
     mutationFn: (confirmRepeat: boolean) => api.post<TruckSample>('/samples', { unitId: unit, truckNumber: truck.trim(), confirmRepeat }),
     onSuccess: (s) => {
-      toast.ok(s.repeatNo > 1 ? t('samples.repeatSaved', { n: s.repeatNo, truck: s.truckNumber }) : t('samples.collected', { truck: s.truckNumber }))
+      setDone(s)
       setTruck('')
       setEarlier(null)
       setProblem(null)
       void queryClient.invalidateQueries({ queryKey: [SAMPLES_KEY] })
-      input.current?.focus()
     },
     onError: (err) => {
       if (err instanceof ApiError && err.code === 'SAMPLE_ALREADY_COLLECTED') {
@@ -182,6 +182,40 @@ export default function SampleCollectPage() {
           )}
         </section>
       </div>
+      <SuccessDialog
+        open={!!done}
+        onClose={() => {
+          setDone(null)
+          setTimeout(() => input.current?.focus(), 0) // ready for the next truck
+        }}
+        title={t('samples.collectedTitle')}
+        subtitle={done && t('samples.doneTruck', { truck: done.truckNumber })}
+      >
+        {done && (
+          <dl>
+            {units.length > 1 && (
+              <div className="pf-success__row">
+                <dt>{t('samples.doneUnit')}</dt>
+                <dd>{done.unitName}</dd>
+              </div>
+            )}
+            <div className="pf-success__row">
+              <dt>{t('samples.doneTime')}</dt>
+              <dd>{formatDateTime(done.collectedAt, i18n.language)}</dd>
+            </div>
+            <div className="pf-success__row">
+              <dt>{t('samples.doneBy')}</dt>
+              <dd>{done.collectedByName}</dd>
+            </div>
+            {done.repeatNo > 1 && (
+              <div className="pf-success__row">
+                <dt>{t('samples.doneSample')}</dt>
+                <dd>{t('samples.repeatChip', { n: done.repeatNo })}</dd>
+              </div>
+            )}
+          </dl>
+        )}
+      </SuccessDialog>
     </>
   )
 }

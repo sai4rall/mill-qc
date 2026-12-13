@@ -48,6 +48,12 @@ export interface TruckSample {
   labSubmittedAt: string | null
 }
 
+/** POST /samples/lab: samples marked now, and those someone had already marked (left as they were). */
+export interface LabSubmitResult {
+  submitted: TruckSample[]
+  alreadyAtLab: TruckSample[]
+}
+
 /** One row of the turnaround report. */
 export interface TurnaroundRow {
   sample: TruckSample

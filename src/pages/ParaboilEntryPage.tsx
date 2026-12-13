@@ -401,7 +401,9 @@ export default function ParaboilEntryPage() {
       description={
         step === 3
           ? t('paraboilWizard.reviewSubtitle', { date: longDate, count: totalBatches })
-          : t('paraboilWizard.subtitle', { date: longDate, first: firstCode, last: lastCode })
+          : lines.length
+            ? t('paraboilWizard.subtitle', { date: longDate, first: firstCode, last: lastCode })
+            : t('paraboilWizard.subtitleNoLines', { date: longDate })
       }
       actions={<DraftPill status={meta?.status ?? null} save={autosave.state} extra={totalBatches > 0 && meta?.status === 'DRAFT' && step === 2 ? t('paraboilWizard.savedToday', { count: totalBatches }) : undefined} />}
     />
@@ -431,11 +433,71 @@ export default function ParaboilEntryPage() {
     />
   )
 
+  // Step 1 (unit, day, shift); also shown above the "no lines" message so another unit can be picked.
+  const chooseCard = (
+      <section className="pf-card pf-card--pad pf-wizard-card pf-rise-2" aria-labelledby="choose-title">
+        <h2 id="choose-title" className="pf-card__title">
+          {t('paraboilWizard.chooseCard')}
+        </h2>
+        <p className="pf-muted text-[length:var(--pf-text-sm)]">{t('paraboilWizard.chooseHelp')}</p>
+        <div className="flex flex-wrap items-end gap-4">
+          {units.length > 1 && (
+            <Field label={t('common.unit')} htmlFor="pb-unit">
+              <select id="pb-unit" className="pf-select w-40" value={unitId ?? ''} onChange={(e) => void go({ unit: e.target.value, step: '1' })}>
+                {units.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
+          <DateStepper label={t('common.date')} value={date} onChange={(d) => void go({ date: d, step: '1' })} />
+        </div>
+        <div className="pf-alert pf-alert--info">
+          <Icon.info aria-hidden />
+          <div className="pf-alert__body">
+            {meta?.status === 'SUBMITTED'
+              ? t('riceWizard.existingSubmitted')
+              : meta
+                ? t('paraboilWizard.existingDraft', { count: totalBatches })
+                : t('paraboilWizard.existingNone')}
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" className="pf-btn pf-btn--primary pf-btn--lg" disabled={lines.length === 0} onClick={() => setStep(locked ? 3 : 2)}>
+            {locked ? t('riceWizard.reviewTitle') : t('paraboilWizard.addTitle')}
+            <Icon.forward aria-hidden />
+          </button>
+          {canEdit && meta?.status === 'DRAFT' && (
+            <button type="button" className="pf-btn pf-btn--ghost pf-btn--lg pf-btn--danger-text" onClick={() => setDeleting(true)}>
+              <Icon.remove aria-hidden />
+              {t('entry.deleteDraft')}
+            </button>
+          )}
+        </div>
+        <ConfirmDialog open={deleting} onOpenChange={setDeleting} title={t('entry.deleteTitle')} body={t('entry.deleteBody')} confirmLabel={t('entry.deleteDraft')} tone="danger" icon={Icon.remove} onConfirm={() => void deleteDraft()} />
+      </section>
+  )
+
   if (report.isError)
     return (
       <>
         {header}
         <Empty icon={Icon.error} title={t('entry.loadFailed')} text={errorMessage(report.error, t)} action={<button className="pf-btn" onClick={() => void report.refetch()}>{t('common.retry')}</button>} />
+      </>
+    )
+
+  // A unit without dryer lines: say so (instead of waiting for a line that never comes); step 1 can pick another unit.
+  if (current && lines.length === 0)
+    return (
+      <>
+        {header}
+        {steps}
+        {chooseCard}
+        <div className="pf-card">
+          <Empty icon={Icon.lists} title={t('entry.noDryerLines', { unit: unit?.name ?? '' })} text={t('entry.noLinesHelp')} />
+        </div>
       </>
     )
 
@@ -459,51 +521,7 @@ export default function ParaboilEntryPage() {
       {steps}
       {!canEdit && <ViewerAlert />}
 
-      {step === 1 && (
-        <section className="pf-card pf-card--pad pf-wizard-card pf-rise-2" aria-labelledby="choose-title">
-          <h2 id="choose-title" className="pf-card__title">
-            {t('paraboilWizard.chooseCard')}
-          </h2>
-          <p className="pf-muted text-[length:var(--pf-text-sm)]">{t('paraboilWizard.chooseHelp')}</p>
-          <div className="flex flex-wrap items-end gap-4">
-            {units.length > 1 && (
-              <Field label={t('common.unit')} htmlFor="pb-unit">
-                <select id="pb-unit" className="pf-select w-40" value={unitId ?? ''} onChange={(e) => void go({ unit: e.target.value, step: '1' })}>
-                  {units.map((u) => (
-                    <option key={u.id} value={u.id}>
-                      {u.name}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-            )}
-            <DateStepper label={t('common.date')} value={date} onChange={(d) => void go({ date: d, step: '1' })} />
-          </div>
-          <div className="pf-alert pf-alert--info">
-            <Icon.info aria-hidden />
-            <div className="pf-alert__body">
-              {meta?.status === 'SUBMITTED'
-                ? t('riceWizard.existingSubmitted')
-                : meta
-                  ? t('paraboilWizard.existingDraft', { count: totalBatches })
-                  : t('paraboilWizard.existingNone')}
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <button type="button" className="pf-btn pf-btn--primary pf-btn--lg" onClick={() => setStep(locked ? 3 : 2)}>
-              {locked ? t('riceWizard.reviewTitle') : t('paraboilWizard.addTitle')}
-              <Icon.forward aria-hidden />
-            </button>
-            {canEdit && meta?.status === 'DRAFT' && (
-              <button type="button" className="pf-btn pf-btn--ghost pf-btn--lg pf-btn--danger-text" onClick={() => setDeleting(true)}>
-                <Icon.remove aria-hidden />
-                {t('entry.deleteDraft')}
-              </button>
-            )}
-          </div>
-          <ConfirmDialog open={deleting} onOpenChange={setDeleting} title={t('entry.deleteTitle')} body={t('entry.deleteBody')} confirmLabel={t('entry.deleteDraft')} tone="danger" icon={Icon.remove} onConfirm={() => void deleteDraft()} />
-        </section>
-      )}
+      {step === 1 && chooseCard}
 
       {step === 2 && (
         <div className="pf-wizard-grid">

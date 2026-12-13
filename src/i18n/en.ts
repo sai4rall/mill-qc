@@ -177,6 +177,9 @@ const en = {
     noDataHint: 'Start with today’s rice or paraboil sheet.',
   },
   entry: {
+    noRiceLines: "{{unit}} has no rice mills yet",
+    noDryerLines: "{{unit}} has no dryer lines yet",
+    noLinesHelp: "Your support contact adds them under Units, varieties and sources. Meanwhile choose another unit in step 1.",
     record: 'Record',
     notStarted: 'Nothing recorded for this day yet. Start typing — the report is saved as you go.',
     saving: 'Saving…',
@@ -293,6 +296,7 @@ const en = {
     beforeSubmit: "Before you submit",
   },
   riceWizard: {
+    subtitleNoLines: "{{date}} · {{shift}} shift",
     chooseTitle: "Choose day and shift",
     chooseDetail: "The day and shift of the report",
     enterTitle: "Enter readings",
@@ -359,6 +363,7 @@ const en = {
     },
   },
   paraboilWizard: {
+    subtitleNoLines: "{{date}} · day and night report",
     chooseTitle: "Choose the day",
     chooseDetail: "One report per day, day and night together",
     pageEnter: "Add a batch",

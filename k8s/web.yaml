@@ -7,8 +7,7 @@ metadata:
   namespace: mill-qc
 spec:
   type: NodePort
-  # Keeps the visitor's real address (otherwise every sign-in seems to come from the node, and the per-address
-  # sign-in limits would lock everyone out together).
+  # Keeps the visitor's real address (shown in the activity log as the sign-in address).
   externalTrafficPolicy: Local
   selector:
     app: web

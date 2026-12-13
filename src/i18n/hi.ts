@@ -178,6 +178,9 @@ const hi: Dictionary = {
     noDataHint: 'आज की चावल या पारबॉयल शीट से शुरू करें।',
   },
   entry: {
+    noRiceLines: "{{unit}} में अभी कोई राइस मिल नहीं है",
+    noDryerLines: "{{unit}} में अभी कोई ड्रायर लाइन नहीं है",
+    noLinesHelp: "आपका सपोर्ट इन्हें यूनिट, किस्में और स्रोत में जोड़ता है। तब तक चरण 1 में दूसरी यूनिट चुनें।",
     record: 'दर्ज करें',
     notStarted: 'इस दिन के लिए अभी कुछ दर्ज नहीं हुआ। टाइप करना शुरू करें — रिपोर्ट अपने-आप सहेजी जाती है।',
     saving: 'सहेजा जा रहा है…',
@@ -294,6 +297,7 @@ const hi: Dictionary = {
     beforeSubmit: "जमा करने से पहले",
   },
   riceWizard: {
+    subtitleNoLines: "{{date}} · {{shift}} शिफ्ट",
     chooseTitle: "दिन और शिफ्ट चुनें",
     chooseDetail: "रिपोर्ट का दिन और शिफ्ट",
     enterTitle: "रीडिंग दर्ज करें",
@@ -360,6 +364,7 @@ const hi: Dictionary = {
     },
   },
   paraboilWizard: {
+    subtitleNoLines: "{{date}} · दिन और रात की रिपोर्ट",
     chooseTitle: "दिन चुनें",
     chooseDetail: "हर दिन की एक रिपोर्ट, दिन और रात साथ में",
     pageEnter: "बैच जोड़ें",

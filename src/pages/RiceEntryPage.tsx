@@ -428,7 +428,9 @@ export default function RiceEntryPage() {
       description={
         step === 3
           ? t('riceWizard.reviewSubtitle', { date: longDate, shift: shiftName, done: savedCount, total: expected })
-          : t('riceWizard.subtitle', { date: longDate, shift: shiftName, first: firstCode, last: lastCode })
+          : lines.length
+            ? t('riceWizard.subtitle', { date: longDate, shift: shiftName, first: firstCode, last: lastCode })
+            : t('riceWizard.subtitleNoLines', { date: longDate, shift: shiftName })
       }
       actions={<DraftPill status={meta?.status ?? null} save={autosave.state} />}
     />
@@ -455,11 +457,83 @@ export default function RiceEntryPage() {
     />
   )
 
+  // Step 1 (unit, day, shift); also shown above the "no lines" message so another unit can be picked.
+  const chooseCard = (
+      <section className="pf-card pf-card--pad pf-wizard-card pf-rise-2" aria-labelledby="choose-title">
+        <h2 id="choose-title" className="pf-card__title">
+          {t('riceWizard.chooseCard')}
+        </h2>
+        <p className="pf-muted text-[length:var(--pf-text-sm)]">{t('riceWizard.chooseHelp')}</p>
+        <div className="flex flex-wrap items-end gap-4">
+          {units.length > 1 && (
+            <Field label={t('common.unit')} htmlFor="rice-unit">
+              <select id="rice-unit" className="pf-select w-40" value={unitId ?? ''} onChange={(e) => void go({ unit: e.target.value, step: '1' })}>
+                {units.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
+          <DateStepper label={t('common.date')} value={date} onChange={(d) => void go({ date: d, step: '1' })} />
+          <div className="pf-field">
+            <span className="pf-field__label">{t('common.shift')}</span>
+            <Segmented
+              label={t('common.shift')}
+              value={shift}
+              onChange={(s) => void go({ shift: s, step: '1' })}
+              options={[
+                { value: 'DAY', label: t('shift.DAY'), icon: Icon.harvest },
+                { value: 'NIGHT', label: t('shift.NIGHT'), icon: Icon.controlRoom },
+              ]}
+            />
+          </div>
+        </div>
+        <div className="pf-alert pf-alert--info">
+          <Icon.info aria-hidden />
+          <div className="pf-alert__body">
+            {meta?.status === 'SUBMITTED'
+              ? t('riceWizard.existingSubmitted')
+              : meta
+                ? t('riceWizard.existingDraft', { done: savedCount, total: expected })
+                : t('riceWizard.existingNone')}
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" className="pf-btn pf-btn--primary pf-btn--lg" disabled={lines.length === 0} onClick={() => setStep(locked ? 3 : 2)}>
+            {locked ? t('riceWizard.reviewTitle') : t('riceWizard.enterTitle')}
+            <Icon.forward aria-hidden />
+          </button>
+          {canEdit && meta?.status === 'DRAFT' && (
+            <button type="button" className="pf-btn pf-btn--ghost pf-btn--lg pf-btn--danger-text" onClick={() => setDeleting(true)}>
+              <Icon.remove aria-hidden />
+              {t('entry.deleteDraft')}
+            </button>
+          )}
+        </div>
+        <ConfirmDialog open={deleting} onOpenChange={setDeleting} title={t('entry.deleteTitle')} body={t('entry.deleteBody')} confirmLabel={t('entry.deleteDraft')} tone="danger" icon={Icon.remove} onConfirm={() => void deleteDraft()} />
+      </section>
+  )
+
   if (report.isError)
     return (
       <>
         {header}
         <Empty icon={Icon.error} title={t('entry.loadFailed')} text={errorMessage(report.error, t)} action={<button className="pf-btn" onClick={() => void report.refetch()}>{t('common.retry')}</button>} />
+      </>
+    )
+
+  // A unit without rice mills: say so (instead of waiting for a mill that never comes); step 1 can pick another unit.
+  if (current && lines.length === 0)
+    return (
+      <>
+        {header}
+        {steps}
+        {chooseCard}
+        <div className="pf-card">
+          <Empty icon={Icon.lists} title={t('entry.noRiceLines', { unit: unit?.name ?? '' })} text={t('entry.noLinesHelp')} />
+        </div>
       </>
     )
 
@@ -479,63 +553,7 @@ export default function RiceEntryPage() {
       {steps}
       {!canEdit && <ViewerAlert />}
 
-      {step === 1 && (
-        <section className="pf-card pf-card--pad pf-wizard-card pf-rise-2" aria-labelledby="choose-title">
-          <h2 id="choose-title" className="pf-card__title">
-            {t('riceWizard.chooseCard')}
-          </h2>
-          <p className="pf-muted text-[length:var(--pf-text-sm)]">{t('riceWizard.chooseHelp')}</p>
-          <div className="flex flex-wrap items-end gap-4">
-            {units.length > 1 && (
-              <Field label={t('common.unit')} htmlFor="rice-unit">
-                <select id="rice-unit" className="pf-select w-40" value={unitId ?? ''} onChange={(e) => void go({ unit: e.target.value, step: '1' })}>
-                  {units.map((u) => (
-                    <option key={u.id} value={u.id}>
-                      {u.name}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-            )}
-            <DateStepper label={t('common.date')} value={date} onChange={(d) => void go({ date: d, step: '1' })} />
-            <div className="pf-field">
-              <span className="pf-field__label">{t('common.shift')}</span>
-              <Segmented
-                label={t('common.shift')}
-                value={shift}
-                onChange={(s) => void go({ shift: s, step: '1' })}
-                options={[
-                  { value: 'DAY', label: t('shift.DAY'), icon: Icon.harvest },
-                  { value: 'NIGHT', label: t('shift.NIGHT'), icon: Icon.controlRoom },
-                ]}
-              />
-            </div>
-          </div>
-          <div className="pf-alert pf-alert--info">
-            <Icon.info aria-hidden />
-            <div className="pf-alert__body">
-              {meta?.status === 'SUBMITTED'
-                ? t('riceWizard.existingSubmitted')
-                : meta
-                  ? t('riceWizard.existingDraft', { done: savedCount, total: expected })
-                  : t('riceWizard.existingNone')}
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <button type="button" className="pf-btn pf-btn--primary pf-btn--lg" onClick={() => setStep(locked ? 3 : 2)}>
-              {locked ? t('riceWizard.reviewTitle') : t('riceWizard.enterTitle')}
-              <Icon.forward aria-hidden />
-            </button>
-            {canEdit && meta?.status === 'DRAFT' && (
-              <button type="button" className="pf-btn pf-btn--ghost pf-btn--lg pf-btn--danger-text" onClick={() => setDeleting(true)}>
-                <Icon.remove aria-hidden />
-                {t('entry.deleteDraft')}
-              </button>
-            )}
-          </div>
-          <ConfirmDialog open={deleting} onOpenChange={setDeleting} title={t('entry.deleteTitle')} body={t('entry.deleteBody')} confirmLabel={t('entry.deleteDraft')} tone="danger" icon={Icon.remove} onConfirm={() => void deleteDraft()} />
-        </section>
-      )}
+      {step === 1 && chooseCard}
 
       {step === 2 && (
         <div className="pf-wizard-grid">

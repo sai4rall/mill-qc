@@ -178,6 +178,9 @@ const te: Dictionary = {
     noDataHint: 'ఈరోజు బియ్యం లేదా పారాబాయిల్ షీట్‌తో ప్రారంభించండి.',
   },
   entry: {
+    noRiceLines: "{{unit}} లో ఇంకా రైస్ మిల్లులు లేవు",
+    noDryerLines: "{{unit}} లో ఇంకా డ్రైయర్ లైన్లు లేవు",
+    noLinesHelp: "మీ సపోర్ట్ వాటిని యూనిట్‌లు, రకాలు మరియు మూలాలు లో జోడిస్తారు. అప్పటివరకు దశ 1 లో మరో యూనిట్ ఎంచుకోండి.",
     record: 'నమోదు',
     notStarted: 'ఈ రోజుకు ఇంకా ఏమీ నమోదు కాలేదు. టైప్ చేయడం ప్రారంభించండి — నివేదిక ఆటోమేటిక్‌గా సేవ్ అవుతుంది.',
     saving: 'సేవ్ అవుతోంది…',
@@ -294,6 +297,7 @@ const te: Dictionary = {
     beforeSubmit: "సమర్పించే ముందు",
   },
   riceWizard: {
+    subtitleNoLines: "{{date}} · {{shift}} షిఫ్ట్",
     chooseTitle: "రోజు మరియు షిఫ్ట్ ఎంచుకోండి",
     chooseDetail: "నివేదిక రోజు మరియు షిఫ్ట్",
     enterTitle: "రీడింగ్‌లు నమోదు చేయండి",
@@ -360,6 +364,7 @@ const te: Dictionary = {
     },
   },
   paraboilWizard: {
+    subtitleNoLines: "{{date}} · పగలు మరియు రాత్రి నివేదిక",
     chooseTitle: "రోజు ఎంచుకోండి",
     chooseDetail: "రోజుకు ఒక నివేదిక, పగలు మరియు రాత్రి కలిపి",
     pageEnter: "బ్యాచ్ జోడించండి",

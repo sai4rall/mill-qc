@@ -99,7 +99,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const onPasswordChange = () => {
       setUser((current) => (current ? { ...current, mustChangePassword: true } : current))
     }
-    // One sign-in for every tab of this browser (the server allows one session per account):
+    // One sign-in shared by every tab of this browser:
     // signed out in another tab → signed out here; signed in (or as someone else) there → the same here.
     let seq = 0
     const follow = () => {

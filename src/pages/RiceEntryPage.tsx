@@ -7,21 +7,24 @@ import { useTranslation } from 'react-i18next'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../auth/auth'
 import { Icon } from '../components/icons'
+import { TimeInput12 } from '../components/TimeInput12'
 import { PickLists, ViewerAlert } from '../components/ReportBits'
 import { toast } from '../components/toast'
 import { BreachBar, CheckItem, DraftPill, LimitDialog, limitHint, ReadingField, Steps, SubmitCard, type Breach, type Step } from '../components/Wizard'
 import { ConfirmDialog, DateStepper, Empty, errorMessage, Field, PageHeader, Segmented, Skeleton } from '../components/ui'
-import { accept, allowTime } from '../lib/validation'
 import { api, ApiError } from '../lib/api'
 import { useAutosave, type BuildResult } from '../lib/autosave'
 import { LineTracker } from '../lib/lineSaves'
-import { formatDate, isISODate, normalizeTime, shiftOrder, todayISO } from '../lib/dates'
+import { formatDate,
+  formatDateTime,
+  formatTime, isISODate, normalizeTime, shiftOrder, todayISO } from '../lib/dates'
 import { useLeaveGuard } from '../lib/hooks'
 import { activeUnits, linesOf, lookupNames, RICE_GROUPS, riceGroupLabel, riceLabel, riceShortLabel, sourcesOf, tidySources, useMasters } from '../lib/masters'
 import { SourcePicker } from '../components/SourcePicker'
 import { downloadExcel, downloadPdf } from '../lib/exports'
 import { average, breach, fmt, limitBook, parseValue, type LimitLookup } from '../lib/quality'
-import type { Audit, Line, Limit, Param, ReportStatus, RiceLine, RiceReport, RiceReportRequest, Shift, SourceChoice } from '../lib/types'
+import type { Audit, Line, Limit,
+  Masters, Param, ReportStatus, RiceLine, RiceReport, RiceReportRequest, Shift, SourceChoice } from '../lib/types'
 
 const NIGHT_TIMES = ['21:00', '00:00', '03:00', '06:00']
 const BROKEN_KEYS = ['brownRiceBroken', 'vta1Broken', 'vta2Broken', 'vta3Broken']
@@ -67,12 +70,22 @@ function inheritedSources(rows: RowForm[], time: string, night: boolean): Source
     if (!rt || !hasValues(r) || shiftOrder(rt, night) >= shiftOrder(time, night)) continue
     if (!best || shiftOrder(rt, night) > shiftOrder(normalizeTime(best.time)!, night)) best = r
   }
-  return best?.sources ?? (best ? inheritedSources(rows, normalizeTime(best.time)!, night) : {})
+  return (
+    best?.sources ?? (best ? inheritedSources(rows, normalizeTime(best.time)!, night) : {})
+  )
 }
 
-function toForm(report: RiceReport | null, lines: Line[], dayTimes: string[], shift: Shift): Form {
+/** The standard reading times of a shift: the organization's, or the built-in ones. */
+const standardTimesOf = (masters: Masters | undefined, night: boolean) =>
+  night ? (masters?.riceNightTimes ?? NIGHT_TIMES) : (masters?.riceTimes ?? [])
+const sameTimes = (a: string[], b: string[]) =>
+  a.length === b.length && [...a].sort().join() === [...b].sort().join()
+
+function toForm(report: RiceReport | null, lines: Line[],
+  standard: string[], shift: Shift): Form {
   const night = shift === 'NIGHT'
-  const defaults = night ? NIGHT_TIMES : dayTimes
+  const skipped = report?.skippedTimes ?? []
+  const defaults = standard.filter((x) => !skipped.includes(x))
   const form: Form = {}
   for (const line of lines) {
     const saved = report?.lines.find((l) => l.lineId === line.id)
@@ -116,7 +129,7 @@ export default function RiceEntryPage() {
   const params = useMemo(() => masters.data?.riceParams ?? [], [masters.data])
   const paramOf = useMemo(() => new Map(params.map((p) => [p.key, p])), [params])
   const limits = useMemo(() => limitBook(masters.data?.limits ?? [], 'RICE'), [masters.data])
-  const defaultTimes = useMemo(() => (night ? NIGHT_TIMES : masters.data?.riceTimes ?? []), [night, masters.data])
+  const standardTimes = useMemo(() => standardTimesOf(masters.data, night), [night, masters.data])
 
   const report = useQuery({
     queryKey: ['rice-report', unitId, date, shift],
@@ -125,15 +138,25 @@ export default function RiceEntryPage() {
     refetchOnWindowFocus: false,
   })
 
-  const [loaded, setLoaded] = useState<{ key: string; form: Form; meta: Meta | null } | null>(null)
+  // skipped: standard times left out of this report (removed with ×); savedSkipped: as the server has them.
+  const [loaded, setLoaded] = useState<{ key: string; form: Form; meta: Meta | null
+    skipped: string[]
+  } | null>(null)
   const current = loaded?.key === key ? loaded : null
+  const savedSkipped = useRef<string[]>([])
+  const skipped = current?.skipped
+  const defaultTimes = useMemo(
+    () => standardTimes.filter((x) => !(skipped ?? []).includes(x)),
+    [standardTimes, skipped],
+  )
   const meta = current?.meta ?? null
   const locked = meta?.status === 'SUBMITTED'
   const readOnly = !canEdit || locked
   // Each rice mill is saved and submitted on its own (several QC people can share one report).
   const tracker = useRef(new LineTracker()).current
   const lineLocked = (lineId: number) => tracker.locked(lineId)
-  const step: Step = locked ? 3 : stepParam === 1 || stepParam === 3 ? stepParam : 2
+  // A submitted report opens on its review; step 1 stays reachable to pick another day or unit.
+  const step: Step = stepParam === 1 ? 1 : locked ? 3 : stepParam === 3 ? 3 : 2
 
   // The version of the report on this screen, updated the moment a save answers (a ref, so a save that follows
   // straight after another never sends an out-of-date one).
@@ -156,14 +179,14 @@ export default function RiceEntryPage() {
         let any = false
         for (const p of params) {
           const parsed = parseValue(row.values[p.key])
-          if (parsed.invalid) return { error: t('validation.fixReading', { line: line.code, time: normalizeTime(row.time) ?? row.time }) }
+          if (parsed.invalid) return { error: t('validation.fixReading', { line: line.code, time: formatTime(row.time) }) }
           values[p.key] = parsed.value
           if (parsed.value !== null) any = true
         }
         if (!any) continue
         const time = normalizeTime(row.time)
         if (!time) return { error: t('rice.timeMissing', { line: line.code }) }
-        if (seen.has(time)) return { error: t('rice.duplicateTime', { time, line: line.code }) }
+        if (seen.has(time)) return { error: t('rice.duplicateTime', { time: formatTime(time), line: line.code }) }
         seen.add(time)
         const sources = tidySources(masters.data, row.sources ?? inheritedSources(f.rows, time, night))
         readings.push({ time, values, ...(Object.keys(sources).length ? { sources } : {}) })
@@ -179,6 +202,7 @@ export default function RiceEntryPage() {
   const track = (res: RiceReport | null, form: Form) => {
     const built = buildLines(form)
     tracker.load(Array.isArray(built) ? built : [], res?.lines ?? [])
+    savedSkipped.current = res?.skippedTimes ?? []
   }
 
   const build = (): BuildResult<RiceReportRequest> => {
@@ -186,13 +210,17 @@ export default function RiceEntryPage() {
     const built = buildLines(current.form)
     if (!Array.isArray(built)) return built
     const changed = tracker.changed(built)
-    if (changed.length === 0) return null
-    return { request: { unitId, reportDate: date, shift, lines: changed, version: versionRef.current } }
+    const skippedChanged = !sameTimes(current.skipped, savedSkipped.current)
+    if (changed.length === 0 && !skippedChanged) return null
+    return { request: { unitId, reportDate: date, shift, lines: changed, version: versionRef.current,
+        ...(skippedChanged ? { skippedTimes: current.skipped } : {}),
+      } }
   }
 
   const onSaved = (res: RiceReport) => {
     versionRef.current = res.version
     tracker.afterSave(res.lines)
+    savedSkipped.current = res.skippedTimes ?? []
     queryClient.setQueryData(['rice-report', res.unitId, res.reportDate, res.shift], res)
     const savedKey = `${res.unitId}|${res.reportDate}|${res.shift}`
     setLoaded((prev) => (prev && prev.key === savedKey ? { ...prev, meta: metaOf(res) } : prev))
@@ -214,9 +242,12 @@ export default function RiceEntryPage() {
   useEffect(() => {
     if (!report.isSuccess || !masters.data || unitId === null || loaded?.key === key) return
     versionRef.current = report.data?.version ?? null
-    const form = toForm(report.data, lines, masters.data.riceTimes, shift)
+    const form = toForm(report.data, lines,
+      standardTimesOf(masters.data, night), shift)
     track(report.data, form)
-    setLoaded({ key, form, meta: report.data ? metaOf(report.data) : null })
+    setLoaded({ key, form, meta: report.data ? metaOf(report.data) : null,
+      skipped: report.data?.skippedTimes ?? [],
+    })
     reset()
     // track() only reads the lines and masters already listed here
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -265,6 +296,13 @@ export default function RiceEntryPage() {
   }, [current, lines.length, sel?.key, key, firstOpen])
   const selLine = lines.find((l) => l.id === sel?.lineId) ?? lines[0]
   const selTime = sel?.time ?? times[0]
+  // Another mill or time (Save & next, the mill buttons, a cell of the overview): back to the top, where its form starts.
+  useEffect(() => {
+    if (step === 2 && window.scrollY > 0)
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    // only when the reading changes, not on every render
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sel?.lineId, sel?.time])
   // A submitted rice mill stays locked while the others of the report can still be recorded.
   const selLocked = !!selLine && lineLocked(selLine.id)
   const lineReadOnly = readOnly || selLocked
@@ -298,7 +336,9 @@ export default function RiceEntryPage() {
   /** The sources shown for a reading: its own choice, or (not typed yet) the one it will start with. */
   const sourcesFor = (lineId: number, time: string): SourceChoice => {
     const row = rowOf(lineId, time)
-    return row?.sources ?? inheritedSources(current?.form[lineId]?.rows ?? [], time, night)
+    return (
+      row?.sources ?? inheritedSources(current?.form[lineId]?.rows ?? [], time, night)
+    )
   }
   const clearReading = () => {
     if (!selLine || !selTime) return
@@ -307,14 +347,67 @@ export default function RiceEntryPage() {
   const addTime = (raw: string) => {
     const time = normalizeTime(raw)
     if (!time) return toast.error(t('riceWizard.badTime'))
-    if (!times.includes(time))
+    if (!times.includes(time)) {
       setLoaded((prev) => {
         if (!prev) return prev
         const form: Form = {}
-        for (const [id, line] of Object.entries(prev.form)) form[Number(id)] = { ...line, rows: [...line.rows, { time, values: {} }] }
-        return { ...prev, form }
+        for (const [id, line] of Object.entries(prev.form)) form[Number(id)] = line.rows.some(
+            (r) => normalizeTime(r.time) === time,
+          )
+            ? line
+            : { ...line, rows: [...line.rows, { time, values: {} }] }
+        // A standard time removed earlier comes back as a standard time again.
+        return { ...prev, form,
+          skipped: prev.skipped.filter((x) => x !== time),
+        }
       })
+      touch()
+    }
     setSel((s) => (s ? { ...s, time } : s))
+  }
+
+  // Any time can be removed from this report: an added one, or a standard one (no reading at that time today).
+  // Readings at that time are deleted on every mill this person may still change; a submitted mill keeps its own.
+  const [removing, setRemoving] = useState<string | null>(null)
+  const removable = () => !readOnly && times.length > 1
+  const readingsAt = (time: string) => lines.filter((l) => done(l.id, time))
+  const removeTime = (time: string) => {
+    setRemoving(null)
+    const kept = readingsAt(time).filter((l) => lineLocked(l.id))
+      setLoaded((prev) => {
+        if (!prev) return prev
+      const form: Form = {}
+      for (const [id, line] of Object.entries(prev.form)) {
+        // A submitted mill keeps its readings; its empty row goes, so the time disappears when nobody has a reading.
+        const drop = (r: RowForm) =>
+          normalizeTime(r.time) === time &&
+          (!lineLocked(Number(id)) || !hasValues(r))
+        form[Number(id)] = { ...line, rows: line.rows.filter((r) => !drop(r)) }
+      }
+      const skipped =
+        standardTimes.includes(time) && !prev.skipped.includes(time)
+          ? [...prev.skipped, time]
+          : prev.skipped
+      return { ...prev, form, skipped }
+    })
+    touch()
+    if (selTime === time)
+      setSel((s) =>
+        s ? { ...s, time: times.find((x) => x !== time) ?? time } : s,
+      )
+    if (kept.length)
+      toast.info(
+        t('riceWizard.timeKept', {
+          time: formatTime(time),
+          lines: kept.map((l) => l.code).join(', '),
+        }),
+      )
+    else toast.ok(t('riceWizard.timeRemoved', { time: formatTime(time) }))
+  }
+  const askRemoveTime = (time: string) => {
+    const editable = readingsAt(time).filter((l) => !lineLocked(l.id))
+    if (editable.length) setRemoving(time)
+    else removeTime(time)
   }
 
   // ---------------------------------------------------------------- saving a reading, with the limit check
@@ -336,7 +429,8 @@ export default function RiceEntryPage() {
     const finish = async () => {
       const ok = await autosave.flush()
       if (!ok) return toast.error(t('entry.saveFailed'))
-      toast.ok(t('riceWizard.readingSaved', { line: selLine.code, time: selTime }))
+      toast.ok(t('riceWizard.readingSaved', { line: selLine.code, time: formatTime(selTime),
+        }))
       if (!go) return
       if (next) setSel({ key, ...next })
       else setStep(3)
@@ -386,9 +480,12 @@ export default function RiceEntryPage() {
   const replaceWith = (res: RiceReport) => {
     versionRef.current = res.version
     queryClient.setQueryData(['rice-report', res.unitId, res.reportDate, res.shift], res)
-    const form = toForm(res, lines, masters.data?.riceTimes ?? [], shift)
+    const form = toForm(res, lines,
+      standardTimesOf(masters.data, night), shift)
     track(res, form)
-    setLoaded({ key, form, meta: metaOf(res) })
+    setLoaded({ key, form, meta: metaOf(res),
+      skipped: res.skippedTimes ?? [],
+    })
     reset()
     void queryClient.invalidateQueries({ queryKey: ['reports'] })
     void queryClient.invalidateQueries({ queryKey: ['dashboard'] })
@@ -410,7 +507,9 @@ export default function RiceEntryPage() {
 
   // ---------------------------------------------------------------- page
 
-  if (masters.isError) return <Empty icon={Icon.error} title={t('errors.loadFailed')} text={errorMessage(masters.error, t)} />
+  if(masters.isError) return (
+      <Empty icon={Icon.error} title={t('errors.loadFailed')} text={errorMessage(masters.error, t)} />
+    )
 
   const longDate = formatDate(date, i18n.language, 'long')
   const shortDate = formatDate(date, i18n.language, 'short')
@@ -439,20 +538,28 @@ export default function RiceEntryPage() {
   const steps = (
     <Steps
       current={step}
-      onGo={locked ? undefined : setStep}
+      complete={locked && step === 3}
+      onGo={locked ? (s) => s === 1 && setStep(1) : setStep}
       steps={[
         {
           title: t('riceWizard.chooseTitle'),
           detail: step === 1 ? t('riceWizard.chooseDetail') : `${shortDate} · ${shiftName} · ${unit?.name ?? ''}`,
           action:
-            step !== 1 && !locked ? (
+            step !== 1 ? (
               <button type="button" className="pf-steps__change" onClick={() => setStep(1)}>
                 {t('wizard.change')}
               </button>
             ) : undefined,
         },
         { title: t('riceWizard.enterTitle'), detail: step > 2 ? t('riceWizard.progress', { done: savedCount, total: expected }) : t('riceWizard.enterDetail') },
-        { title: t('riceWizard.reviewTitle'), detail: t('riceWizard.reviewDetail') },
+        { title: t('riceWizard.reviewTitle'), detail: locked
+            ? meta?.audit.submittedBy
+              ? t('wizard.submittedDetail', {
+                  name: meta.audit.submittedBy,
+                  time: formatDateTime(meta.audit.submittedAt, i18n.language),
+                })
+              : t('wizard.submittedLocked')
+            : t('riceWizard.reviewDetail') },
       ]}
     />
   )
@@ -563,17 +670,39 @@ export default function RiceEntryPage() {
                 {t('riceWizard.reading')}
               </h2>
               <span className="pf-chip pf-chip--lg">
-                {selLine.code} · {selTime}
+                {selLine.code} · {formatTime(selTime)}
               </span>
             </div>
             <div className="pf-alert pf-alert--ok pf-alert--soft">
               <Icon.info aria-hidden />
-              <div className="pf-alert__body">{t('riceWizard.intro', { times: defaultTimes.join(', ') })}</div>
+              <div className="pf-alert__body">{t('riceWizard.intro', { times: defaultTimes.map(formatTime).join(', ') })}</div>
             </div>
 
             <div className="pf-wizard-section">
               <span className="pf-wizard-section__label">{t('riceWizard.readingTime')}</span>
-              <TimePicker times={times} value={selTime} done={(time) => lines.every((l) => done(l.id, time))} onPick={(time) => setSel({ key, lineId: selLine.id, time })} onAdd={addTime} readOnly={readOnly} t={t} />
+              <TimePicker times={times} value={selTime} done={(time) => lines.every((l) => done(l.id, time))} onPick={(time) => setSel({ key, lineId: selLine.id, time })} onAdd={addTime}
+                removable={removable}
+                onRemove={askRemoveTime}
+                readOnly={readOnly} t={t}
+              />
+              <ConfirmDialog
+                open={removing !== null}
+                onOpenChange={(o) => !o && setRemoving(null)}
+                title={t('riceWizard.removeTimeTitle', {
+                  time: removing ? formatTime(removing) : '',
+                })}
+                body={t('riceWizard.removeTimeBody', {
+                  lines: removing
+                    ? readingsAt(removing)
+                        .filter((l) => !lineLocked(l.id))
+                        .map((l) => l.code)
+                        .join(', ')
+                    : '',
+                })}
+                confirmLabel={t('riceWizard.removeTime')}
+                tone="danger"
+                icon={Icon.remove}
+                onConfirm={() => removing && removeTime(removing)} />
               <span className="pf-field__hint">{t('riceWizard.timeNote')}</span>
             </div>
 
@@ -587,7 +716,9 @@ export default function RiceEntryPage() {
                     {lineLocked(l.id) ? (
                       <Icon.lock aria-label={t('lineState.submitted')} className="pf-line-picker__done" />
                     ) : (
-                      done(l.id, selTime) && <Icon.check aria-hidden className="pf-line-picker__done" />
+                      done(l.id, selTime) && (
+                        <Icon.check aria-hidden className="pf-line-picker__done" />
+                      )
                     )}
                   </button>
                 ))}
@@ -674,7 +805,8 @@ export default function RiceEntryPage() {
                   {t('riceWizard.saveReading')}
                 </button>
                 <button type="button" className="pf-btn pf-btn--primary pf-btn--lg" onClick={() => void saveReading(true)} disabled={!done(selLine.id, selTime)}>
-                  {next ? t('riceWizard.saveNext', { line: lines.find((l) => l.id === next.lineId)?.code, time: next.time }) : t('riceWizard.saveLast')}
+                  {next ? t('riceWizard.saveNext', { line: lines.find((l) => l.id === next.lineId)?.code, time: formatTime(next.time),
+                      }) : t('riceWizard.saveLast')}
                   <Icon.forward aria-hidden />
                 </button>
               </div>
@@ -687,7 +819,10 @@ export default function RiceEntryPage() {
                 {t('riceWizard.todayTitle')}
               </h2>
               <p className="pf-muted text-[length:var(--pf-text-sm)]">
-                {t('riceWizard.progress', { done: savedCount, total: expected })} · {t('riceWizard.typing', { line: selLine.code, time: selTime })}
+                {t('riceWizard.progress', { done: savedCount, total: expected })}{' '}
+                ·{' '}
+                {t('riceWizard.typing', { line: selLine.code, time: formatTime(selTime),
+                })}
               </p>
               <div className="pf-progress" aria-hidden>
                 <span style={{ width: `${expected ? Math.min(100, (savedCount / expected) * 100) : 0}%` }} />
@@ -698,7 +833,7 @@ export default function RiceEntryPage() {
                     <th scope="col">{t('reports.line')}</th>
                     {times.map((time) => (
                       <th key={time} scope="col">
-                        {time}
+                        {formatTime(time)}
                       </th>
                     ))}
                   </tr>
@@ -714,8 +849,16 @@ export default function RiceEntryPage() {
                         const state = isSel ? 'current' : breachesOf(l.id, rowOf(l.id, time)).length ? 'flag' : done(l.id, time) ? 'done' : 'todo'
                         return (
                           <td key={time}>
-                            <button type="button" className="pf-matrix__cell" data-state={state} onClick={() => setSel({ key, lineId: l.id, time })} aria-label={`${l.code} ${time}: ${t(`riceWizard.cell.${state}`)}`}>
-                              {state === 'done' ? <Icon.check aria-hidden /> : state === 'flag' ? <Icon.flag aria-hidden /> : state === 'current' ? '•' : '–'}
+                            <button type="button" className="pf-matrix__cell" data-state={state} onClick={() => setSel({ key, lineId: l.id, time })} aria-label={`${l.code} ${formatTime(time)}: ${t(`riceWizard.cell.${state}`)}`}>
+                              {state === 'done' ? (
+                                <Icon.check aria-hidden />
+                              ) : state === 'flag' ? (
+            <Icon.flag aria-hidden />
+                              ) : state === 'current' ? (
+                                '•'
+                              ) : (
+                                '–'
+                              )}
                             </button>
                           </td>
                         )
@@ -739,17 +882,25 @@ export default function RiceEntryPage() {
                   return (
                     <li key={time} className="pf-time-list__item" data-state={isSel ? 'current' : n === lines.length ? 'done' : undefined}>
                       <span className="pf-time-list__icon" aria-hidden>
-                        {isSel ? <Icon.clock /> : n === lines.length ? <Icon.check /> : <Icon.bell />}
+                        {isSel ? (
+                          <Icon.clock />
+                        ) : n === lines.length ? (
+                          <Icon.check />
+                        ) : (
+                          <Icon.bell />
+                        )}
                       </span>
                       <span>
-                        <strong>{time}</strong>
+                        <strong>{formatTime(time)}</strong>
                         <small>
                           {isSel
                             ? t('riceWizard.timeNow', { first: firstCode, last: lastCode })
                             : n > 0
                               ? t('riceWizard.timeDone', { done: n, total: lines.length })
-                              : t('riceWizard.reminder', { time: remind })}
-                          {i === times.length - 1 ? ` · ${t('riceWizard.lastReading')}` : ''}
+                              : t('riceWizard.reminder', { time: formatTime(remind),
+                                })}
+                          {i === times.length - 1 ? ` · ${t('riceWizard.lastReading')}`
+                            : ''}
                         </small>
                       </span>
                     </li>
@@ -760,7 +911,7 @@ export default function RiceEntryPage() {
 
             <section className="pf-card pf-card--pad pf-rise-3" aria-labelledby="after-last">
               <h2 id="after-last" className="pf-card__title">
-                {t('riceWizard.afterTitle', { time: lastTime })}
+                {t('riceWizard.afterTitle', { time: formatTime(lastTime) })}
               </h2>
               <p className="pf-muted text-[length:var(--pf-text-sm)]">{t('riceWizard.afterBody')}</p>
               <button type="button" className={`pf-btn pf-btn--lg pf-btn--block ${remaining === 0 ? 'pf-btn--primary' : 'pf-btn--quiet'}`} onClick={() => setStep(3)}>
@@ -774,7 +925,14 @@ export default function RiceEntryPage() {
 
       {step === 3 && (
         <>
-          <div className="pf-wizard-grid">
+          {/* Once submitted the checklist has done its job: only the submitted card (view, download, reopen) stays. */}
+          <div className={
+              locked
+                ? 'pf-wizard-grid pf-wizard-grid--single'
+                : 'pf-wizard-grid'
+            }
+          >
+            {!locked && (
             <section className="pf-card pf-card--pad pf-wizard-card pf-rise-2" aria-labelledby="before-submit">
               <h2 id="before-submit" className="pf-card__title">
                 {t('wizard.beforeSubmit')}
@@ -785,10 +943,11 @@ export default function RiceEntryPage() {
                   title={remaining === 0 ? t('riceWizard.allIn', { total: expected }) : t('riceWizard.someIn', { done: savedCount, total: expected })}
                   detail={
                     remaining === 0
-                      ? t('riceWizard.allInDetail', { lines: lines.length, times: defaultTimes.join(', ') })
+                      ? t('riceWizard.allInDetail', { lines: lines.length, times: defaultTimes.map(formatTime).join(', ') })
                       : t('riceWizard.missing', {
                           list: lines
-                            .flatMap((l) => defaultTimes.filter((time) => !done(l.id, time)).map((time) => `${l.code} ${time}`))
+                            .flatMap((l) => defaultTimes.filter((time) => !done(l.id, time)).map((time) => `${l.code} ${formatTime(time)}`,
+                                  ))
                             .slice(0, 8)
                             .join(' · '),
                         })
@@ -800,7 +959,9 @@ export default function RiceEntryPage() {
                     <CheckItem
                       tone={missing.length === 0 ? 'ok' : 'todo'}
                       title={missing.length === 0 ? t('riceWizard.varietySet') : t('riceWizard.varietyMissing', { lines: missing.map((l) => l.code).join(', ') })}
-                      detail={lines.map((l) => `${l.code} ${fmt(parseValue(current.form[l.id]?.yielding).value) || '—'}`).join(' · ')}
+                      detail={lines.map((l) =>
+                              `${l.code} ${fmt(parseValue(current.form[l.id]?.yielding).value) || '—'}`,
+                          ).join(' · ')}
                     />
                   )
                 })()}
@@ -812,7 +973,9 @@ export default function RiceEntryPage() {
                       <>
                         {flaggedAll
                           .slice(0, 4)
-                          .map((b) => `${b.line} · ${b.time} · ${b.label} ${fmt(b.value)} (${limitHint(t, b.range).replace(/^.*?:\s*/, '')})`)
+                          .map((b) =>
+                                `${b.line} · ${formatTime(b.time)} · ${b.label} ${fmt(b.value)} (${limitHint(t, b.range).replace(/^.*?:\s*/, '')})`,
+                            )
                           .join(' · ')}
                         . {t('riceWizard.checkedWhenTyped')}
                       </>
@@ -826,10 +989,13 @@ export default function RiceEntryPage() {
                 )}
                 {(() => {
                   const blanks = lines.filter((l) => times.some((time) => done(l.id, time) && params.some((p) => parseValue(rowOf(l.id, time)?.values[p.key]).value === null)))
-                  return blanks.length > 0 ? <CheckItem tone="info" title={t('riceWizard.blanks', { lines: blanks.map((l) => l.code).join(', ') })} detail={t('riceWizard.blanksDetail')} /> : null
+                  return blanks.length > 0 ? (
+                      <CheckItem tone="info" title={t('riceWizard.blanks', { lines: blanks.map((l) => l.code).join(', ') })} detail={t('riceWizard.blanksDetail')} />
+                    ) : null
                 })()}
               </ul>
             </section>
+            )}
             <aside className="pf-wizard-side">
               <SubmitCard
                 status={meta?.status ?? null}
@@ -874,13 +1040,16 @@ export default function RiceEntryPage() {
                 {t('riceWizard.daySheet')}
               </h2>
               <span className="pf-legend-flag">
-                <span className="pf-legend-flag__cell">0.00</span> {t('riceWizard.legendFlag')}
+                <span className="pf-legend-flag__cell">0.00</span> {' '}
+                {t('riceWizard.legendFlag')}
               </span>
             </div>
             {lines.map((l) => (
               <RiceSheet key={l.id} line={l} form={current.form[l.id]} times={times} params={params} limits={limits} t={t} onOpen={readOnly || lineLocked(l.id) ? undefined : (time) => openCell(l.id, time)} />
             ))}
-            {!readOnly && <p className="pf-muted text-[length:var(--pf-text-sm)]">{t('riceWizard.clickHint')}</p>}
+            {!readOnly && (
+              <p className="pf-muted text-[length:var(--pf-text-sm)]">{t('riceWizard.clickHint')}</p>
+            )}
           </section>
         </>
       )}
@@ -888,7 +1057,7 @@ export default function RiceEntryPage() {
       <LimitDialog
         open={!!dialog}
         breach={dialog?.breach ?? null}
-        context={`${selLine.code} · ${selTime} · ${t('entry.variety').toLowerCase()} ${current.form[selLine.id]?.varietyLabel ?? ''}`}
+        context={`${selLine.code} · ${formatTime(selTime)} · ${t('entry.variety').toLowerCase()} ${current.form[selLine.id]?.varietyLabel ?? ''}`}
         scope={dialog && ownLimit(masters.data?.limits ?? [], selLine.id, dialog.breach.key) ? t('wizard.limitFor', { line: selLine.code }) : t('wizard.limitAll')}
         onChange={() => {
           const k = dialog?.breach.key
@@ -944,39 +1113,104 @@ function ReadingGroup({ title, note, children }: { title: string; note?: string;
     <div className="pf-wizard-section">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <span className="pf-wizard-section__caps">{title}</span>
-        {note && <span className="pf-muted text-[length:var(--pf-text-xs)]">{note}</span>}
+        {note && (
+          <span className="pf-muted text-[length:var(--pf-text-xs)]">{note}</span>
+        )}
       </div>
       {children}
     </div>
   )
 }
 
-function TimePicker(props: { times: string[]; value: string; done: (time: string) => boolean; onPick: (time: string) => void; onAdd: (time: string) => void; readOnly: boolean; t: TFunction }) {
+function TimePicker(props: { times: string[]; value: string; done: (time: string) => boolean; onPick: (time: string) => void; onAdd: (time: string) => void
+  /** Times that get a small × to remove them from this report. */
+  removable: (time: string) => boolean
+  onRemove: (time: string) => void
+  readOnly: boolean; t: TFunction }) {
   const [adding, setAdding] = useState(false)
   const [draft, setDraft] = useState('')
+  // A typed time that is no time of day (44:44, 24:00): the box stays open with what was typed and says why.
+  const [bad, setBad] = useState(false)
   return (
     <div className="pf-time-picker" role="radiogroup" aria-label={props.t('riceWizard.readingTime')}>
-      {props.times.map((time) => (
+      {props.times.map((time) => {
+        const pick = (
         <button key={time} type="button" role="radio" aria-checked={time === props.value} className="pf-time-picker__btn" data-done={props.done(time) || undefined} onClick={() => props.onPick(time)}>
-          {time}
-          {props.done(time) && time !== props.value && <Icon.check aria-hidden />}
+          {formatTime(time)}
+          {props.done(time) && time !== props.value && (
+              <Icon.check aria-hidden />
+            )}
         </button>
-      ))}
+      )
+        if (!props.removable(time)) return pick
+        return (
+          <span
+            key={time}
+            className="pf-time-picker__extra"
+            data-selected={time === props.value || undefined}
+          >
+            {pick}
+            <button
+              type="button"
+              className="pf-time-picker__remove"
+              onClick={() => props.onRemove(time)}
+              aria-label={props.t('riceWizard.removeTimeLabel', {
+                time: formatTime(time),
+              })}
+              title={props.t('riceWizard.removeTimeLabel', {
+                time: formatTime(time),
+              })}
+            >
+              <Icon.close aria-hidden />
+            </button>
+          </span>
+        )
+      })}
       {!props.readOnly &&
         (adding ? (
           <form
-            className="flex items-center gap-2"
+            className="flex flex-wrap items-center gap-2"
+            // Closes when left empty, but not when moving to the AM / PM switch or the Add button.
+            onBlur={(e) =>
+              !draft &&
+              !e.currentTarget.contains(e.relatedTarget as Node | null) &&
+              setAdding(false)
+            }
             onSubmit={(e) => {
               e.preventDefault()
+              if (!normalizeTime(draft)) {
+                setBad(true)
+                return
+              }
               props.onAdd(draft)
               setDraft('')
+              setBad(false)
               setAdding(false)
             }}
           >
-            <input className="pf-input w-28" autoFocus placeholder="hh:mm" aria-label={props.t('riceWizard.anotherTime')} value={draft} maxLength={5} inputMode="numeric" onChange={(e) => setDraft((d) => accept(e.target.value.trim(), d, allowTime))} onBlur={() => !draft && setAdding(false)} />
+            <TimeInput12
+              inputClassName="pf-input w-24"
+              size="md"
+              autoFocus
+              ariaLabel={props.t('riceWizard.anotherTime')}
+              invalid={bad}
+              describedBy={bad ? 'another-time-error' : undefined}
+              value={draft} onChange={(v) => {
+                setBad(false)
+                setDraft(v)
+              }} />
             <button type="submit" className="pf-btn">
               {props.t('riceWizard.addTime')}
             </button>
+            {bad && (
+              <span
+                id="another-time-error"
+                className="pf-field__error"
+                role="alert"
+              >
+                {props.t('validation.timeRange')}
+              </span>
+            )}
           </form>
         ) : (
           <button type="button" className="pf-time-picker__btn pf-time-picker__btn--add" onClick={() => setAdding(true)}>
@@ -1040,7 +1274,7 @@ function RiceSheet(props: { line: Line; form: LineForm | undefined; times: strin
           <tbody>
             {rows.map((r) => (
               <tr key={r.time}>
-                <th scope="row">{normalizeTime(r.time)}</th>
+                <th scope="row">{formatTime(r.time)}</th>
                 {params.map((p) => {
                   const v = parseValue(r.values[p.key]).value
                   const flag = breach(limits(line.id, p.key), v)

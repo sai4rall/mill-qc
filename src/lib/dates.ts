@@ -45,14 +45,51 @@ export function formatDate(iso: string | null | undefined, lang: string, style: 
   return new Intl.DateTimeFormat(locale(lang), options).format(d)
 }
 
+/**
+ * A stored time (24-hour "HH:mm", e.g. "15:00") as people read it: "3:00 PM". 00:00 is "12:00 AM", 12:00 is "12:00 PM".
+ * Times are kept and sent as 24-hour; only what is shown is 12-hour. Anything that is no time is shown as it is.
+ */
+export function formatTime(hhmm: string | null | undefined): string {
+  const n = normalizeTime(hhmm)
+  if (!n) return hhmm ?? ''
+  const [h, m] = n.split(':').map(Number)
+  return `${h % 12 === 0 ? 12 : h % 12}:${pad(m)} ${h < 12 ? 'AM' : 'PM'}`
+}
+
+/** "13 Dec, 6:19 PM". */
 export function formatDateTime(isoDateTime: string | null | undefined, lang: string): string {
   if (!isoDateTime) return ''
   const d = new Date(isoDateTime)
-  return new Intl.DateTimeFormat(locale(lang), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(d)
+  if (Number.isNaN(d.getTime())) return ''
+  const day = new Intl.DateTimeFormat(locale(lang), { day: 'numeric', month: 'short' }).format(d)
+  return `${day}, ${formatTime(`${pad(d.getHours())}:${pad(d.getMinutes())}`)}`
 }
 
-export function formatClock(d: Date, lang: string): string {
-  return new Intl.DateTimeFormat(locale(lang), { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).format(d)
+/** A clock with seconds: "6:19:05 PM". */
+export function formatClock(d: Date, _lang?: string): string {
+  const h = d.getHours()
+  return `${h % 12 === 0 ? 12 : h % 12}:${pad(d.getMinutes())}:${pad(d.getSeconds())} ${h < 12 ? 'AM' : 'PM'}`
+}
+
+/**
+ * Reads a time typed in 12-hour form with its AM/PM choice ("9:30" + PM → "21:30"). Hours 13–23 and 0 are taken as
+ * 24-hour (so "15:00" is 3 PM whatever the switch says). Null when it is no time of day.
+ */
+export function from12h(typed: string, period: 'AM' | 'PM'): string | null {
+  const n = normalizeTime(typed)
+  if (!n) return null
+  const [h, m] = n.split(':').map(Number)
+  if (h === 0 || h > 12) return n
+  const h24 = period === 'AM' ? (h === 12 ? 0 : h) : h === 12 ? 12 : h + 12
+  return `${pad(h24)}:${pad(m)}`
+}
+
+/** A stored 24-hour time split for a 12-hour box: "21:30" → { text: "9:30", period: "PM" }. */
+export function to12h(hhmm: string | null | undefined): { text: string; period: 'AM' | 'PM' } | null {
+  const n = normalizeTime(hhmm)
+  if (!n) return null
+  const [h, m] = n.split(':').map(Number)
+  return { text: `${h % 12 === 0 ? 12 : h % 12}:${pad(m)}`, period: h < 12 ? 'AM' : 'PM' }
 }
 
 /** "5 minutes ago", "yesterday" … */

@@ -8,7 +8,7 @@ import { Icon } from '../components/icons'
 import { toast } from '../components/toast'
 import { ConfirmDialog, Empty, errorMessage, FlagChip, Skeleton, StatusChip } from '../components/ui'
 import { api } from '../lib/api'
-import { formatDate, formatDateTime } from '../lib/dates'
+import { formatDate, formatDateTime, formatTime } from '../lib/dates'
 import { downloadExcel, downloadPdf, pathOf } from '../lib/exports'
 import { DRYER_LAYOUT, dryerLabel, hasSourceRow, readingSource, RICE_GROUPS, riceGroupLabel, riceLabel, riceShortLabel, shownSourceParams, useMasters, type DryerTextKey } from '../lib/masters'
 import { breach, describeRange, fmt, limitBook, type LimitLookup } from '../lib/quality'
@@ -248,6 +248,36 @@ function RiceSheet({ report, masters, onReopen, busy, t }: { report: RiceReport;
     else groups.push({ key: g ?? p.key, label: g ? riceGroupLabel(t, g) : null, span: 1, param: p })
   }
 
+  const head = (
+    <thead>
+      <tr>
+        <th rowSpan={2} scope="col">
+          {t('cols.time')}
+        </th>
+        {groups.map((g) =>
+          g.label ? (
+            <th key={g.key} colSpan={g.span} scope="colgroup">
+              {g.label}
+            </th>
+          ) : (
+            <th key={g.key} rowSpan={2} scope="col">
+              {riceShortLabel(t, g.param)}
+            </th>
+          ),
+        )}
+      </tr>
+      <tr>
+        {params
+          .filter((p) => RICE_GROUPS[p.key])
+          .map((p) => (
+            <th key={p.key} scope="col" title={riceLabel(t, p)}>
+              {riceShortLabel(t, p)}
+            </th>
+          ))}
+      </tr>
+    </thead>
+  )
+
   return (
     <>
       {report.lines.map((line) => (
@@ -262,45 +292,19 @@ function RiceSheet({ report, masters, onReopen, busy, t }: { report: RiceReport;
           </div>
           <div className="pf-sheet__scroll">
             <table>
-              <thead>
-                <tr>
-                  <th rowSpan={2} scope="col">
-                    {t('cols.time')}
-                  </th>
-                  {groups.map((g) =>
-                    g.label ? (
-                      <th key={g.key} colSpan={g.span} scope="colgroup">
-                        {g.label}
-                      </th>
-                    ) : (
-                      <th key={g.key} rowSpan={2} scope="col">
-                        {riceShortLabel(t, g.param)}
-                      </th>
-                    ),
-                  )}
-                </tr>
-                <tr>
-                  {params
-                    .filter((p) => RICE_GROUPS[p.key])
-                    .map((p) => (
-                      <th key={p.key} scope="col" title={riceLabel(t, p)}>
-                        {riceShortLabel(t, p)}
-                      </th>
-                    ))}
-                </tr>
-              </thead>
+              {head}
               <tbody>
                 {line.readings.map((r) => (
                   <Fragment key={r.time}>
                     <tr>
-                      <th scope="row">{r.time}</th>
+                      <th scope="row">{formatTime(r.time)}</th>
                       {params.map((p) => (
                         <FlagCell key={p.key} value={r.values[p.key]} range={limits(line.lineId, p.key)} sources={r.sources?.[p.key]} t={t} />
                       ))}
                     </tr>
                     {hasSourceRow(r, shown) && (
                       <tr className="pf-sheet__source-row">
-                        <th scope="row" aria-label={t('sources.rowFor', { time: r.time })}>
+                        <th scope="row" aria-label={t('sources.rowFor', { time: formatTime(r.time) })}>
                           {t('sources.row')}
                         </th>
                         {params.map((p) => {
@@ -329,6 +333,29 @@ function RiceSheet({ report, masters, onReopen, busy, t }: { report: RiceReport;
           </div>
         </section>
       ))}
+      {report.lines.length > 1 && (
+        <section className="pf-sheet__section">
+          <div className="pf-sheet__section-head">
+            <span className="pf-sheet__section-title">{t('sheet.allMills')}</span>
+            {report.millYielding !== null && report.millYielding !== undefined && (
+              <span className="pf-chip pf-chip--primary pf-chip--lg">{t('sheet.yieldingValue', { value: fmt(report.millYielding) })}</span>
+            )}
+          </div>
+          <div className="pf-sheet__scroll">
+            <table>
+              {head}
+              <tfoot>
+                <tr>
+                  <th scope="row">{t('common.average')}</th>
+                  {params.map((p) => (
+                    <td key={p.key}>{dash(report.millAverages?.[p.key])}</td>
+                  ))}
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </section>
+      )}
     </>
   )
 }
@@ -338,6 +365,9 @@ function DryerSheet({ report, masters, onReopen, busy, t }: { report: DryerRepor
   const limits = limitBook(masters.limits, 'DRYER')
   const byKey = new Map(masters.dryerParams.map((p) => [p.key, p]))
   if (report.sections.length === 0) return <p className="pf-muted">{t('sheet.empty')}</p>
+  // The defect column's heading in the all-lines average: the lines' own heading when they all share one.
+  const defects = new Set(report.sections.map((s) => (s.defectLabel ?? '').trim().toLowerCase()))
+  const sharedDefect = defects.size === 1 ? report.sections[0].defectLabel : null
   return (
     <>
       {report.sections.map((s) => (
@@ -369,7 +399,7 @@ function DryerSheet({ report, masters, onReopen, busy, t }: { report: DryerRepor
                         <FlagCell key={c.key} value={row.values[c.key]} range={limits(s.lineId, c.key)} t={t} />
                       ) : (
                         <td key={c.key} className={c.key === 'remarks' || c.key === 'operator' || c.key === 'qcSupervisor' ? 'pf-sheet__text' : undefined}>
-                          {(row as unknown as Record<DryerTextKey, string | null>)[c.key as DryerTextKey] ?? ''}
+                          {c.key === 'time' ? formatTime(row.time) : ((row as unknown as Record<DryerTextKey, string | null>)[c.key as DryerTextKey] ?? '')}
                         </td>
                       ),
                     )}
@@ -388,6 +418,35 @@ function DryerSheet({ report, masters, onReopen, busy, t }: { report: DryerRepor
           </div>
         </section>
       ))}
+      {report.sections.length > 1 && (
+        <section className="pf-sheet__section">
+          <div className="pf-sheet__section-head">
+            <span className="pf-sheet__section-title">{t('sheet.allDryers')}</span>
+          </div>
+          <div className="pf-sheet__scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">{t('cols.sno')}</th>
+                  {DRYER_LAYOUT.map((c) => (
+                    <th key={c.key} scope="col">
+                      {c.kind === 'number' ? dryerLabel(t, c.key, byKey.get(c.key)?.label ?? c.key, sharedDefect) : t(`cols.${c.key}` as never)}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tfoot>
+                <tr>
+                  <th scope="row">{t('common.average')}</th>
+                  {DRYER_LAYOUT.map((c) => (
+                    <td key={c.key}>{c.kind === 'number' && byKey.get(c.key)?.averaged !== false ? dash(report.lineAverages?.[c.key]) : ''}</td>
+                  ))}
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </section>
+      )}
     </>
   )
 }

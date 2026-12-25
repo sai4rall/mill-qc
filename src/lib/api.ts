@@ -184,9 +184,26 @@ export function apiIn(org: number) {
 export async function downloadFromApi(path: string, fallbackName: string): Promise<void> {
   const res = await send('GET', path)
   const blob = await res.blob()
-  const disposition = res.headers.get('Content-Disposition') ?? ''
-  const match = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(disposition)
-  saveBlob(blob, match ? decodeURIComponent(match[1]) : fallbackName)
+  saveBlob(blob, fileNameOf(res.headers.get('Content-Disposition')) ?? fallbackName)
+}
+
+/**
+ * The file name in a Content-Disposition header: the UTF-8 form (filename*=UTF-8''…) first, else a plain filename="…".
+ * An RFC 2047 encoded name (=?UTF-8?Q?…?=) is not used as it is, since it would end up as the saved file's name.
+ */
+export function fileNameOf(disposition: string | null): string | null {
+  if (!disposition) return null
+  const star = /filename\*\s*=\s*UTF-8''([^;]+)/i.exec(disposition)
+  if (star) {
+    try {
+      return decodeURIComponent(star[1].trim().replace(/^"|"$/g, ''))
+    } catch {
+      /* fall through to the plain name */
+    }
+  }
+  const plain = /filename\s*=\s*"?([^";]+)"?/i.exec(disposition)
+  const name = plain?.[1].trim()
+  return name && !name.startsWith('=?') ? name : null
 }
 
 export function saveBlob(blob: Blob, fileName: string): void {

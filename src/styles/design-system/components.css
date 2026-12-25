@@ -1443,6 +1443,7 @@ input[type="date"].pf-input::-webkit-calendar-picker-indicator { cursor: pointer
 .pf-draft-pill[data-tone="danger"] .pf-chip__dot { background: var(--pf-danger); }
 
 .pf-wizard-grid { display: grid; grid-template-columns: minmax(0, 1fr) 22.5rem; align-items: start; gap: 1.25rem; }
+.pf-wizard-grid--single { grid-template-columns: minmax(0, 26rem); }
 .pf-wizard-side { display: flex; flex-direction: column; gap: 1.25rem; min-width: 0; }
 .pf-wizard-side .pf-card--pad { display: flex; flex-direction: column; gap: var(--pf-space-3); padding: 1.25rem; }
 @media (max-width: 72rem) { .pf-wizard-grid { grid-template-columns: minmax(0, 1fr); } }
@@ -1461,6 +1462,26 @@ input[type="date"].pf-input::-webkit-calendar-picker-indicator { cursor: pointer
 .pf-time-picker__btn svg { width: 0.875rem; height: 0.875rem; color: var(--pf-primary); }
 .pf-time-picker__btn--add { color: var(--pf-ink-muted); }
 .pf-time-picker__btn--add svg { color: inherit; }
+/* An extra time with its × to remove it: the × sits on the button's right edge. */
+.pf-time-picker__extra { position: relative; display: inline-flex; }
+.pf-time-picker__extra > .pf-time-picker__btn { padding-right: 2.5rem; }
+.pf-time-picker__remove {
+  position: absolute;
+  top: 50%;
+  right: 0.375rem;
+  display: grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  translate: 0 -50%;
+  border-radius: 50%;
+  color: var(--pf-ink-muted);
+}
+.pf-time-picker__remove svg { width: 0.9rem; height: 0.9rem; }
+.pf-time-picker__remove:hover { background: var(--pf-danger-soft); color: var(--pf-danger); }
+.pf-time-picker__remove:focus-visible { outline: 2px solid var(--pf-primary); outline-offset: 1px; }
+.pf-time-picker__extra[data-selected] .pf-time-picker__remove { color: #fff; }
+.pf-time-picker__extra[data-selected] .pf-time-picker__remove:hover { background: rgb(255 255 255 / 0.2); color: #fff; }
 
 .pf-line-picker { display: grid; grid-template-columns: repeat(auto-fit, minmax(6.5rem, 1fr)); gap: 4px; padding: 4px; border-radius: 12px; background: var(--pf-surface-3); }
 .pf-line-picker__btn { position: relative; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 2px 8px; min-height: 2.75rem; padding: 6px 10px; border: 0; border-radius: 9px; background: transparent; color: var(--pf-ink-muted); font-size: var(--pf-text-sm); font-weight: 600; cursor: pointer; }
@@ -1831,3 +1852,26 @@ input[type="date"].pf-input::-webkit-calendar-picker-indicator { cursor: pointer
 }
 .pf-bulk-bar__count { font-weight: 600; }
 .pf-table__select { width: 2.5rem; }
+
+/* 12-hour time box: the time, then one AM / PM switch right next to it (inside a reading box it sits at the right edge). */
+.pf-time12 { display: flex; align-items: center; gap: var(--pf-space-2); min-width: 0; }
+.pf-time12 > input { flex: 1 1 auto; min-width: 3.5rem; }
+.pf-time12__toggle {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  height: 2.125rem;
+  padding: 0 0.5rem;
+  border-radius: var(--pf-radius-md);
+  background: var(--pf-primary-soft);
+  color: var(--pf-primary-soft-ink);
+  font-weight: 700;
+  font-size: var(--pf-text-sm);
+  letter-spacing: 0.02em;
+}
+.pf-time12__toggle:hover:not(:disabled) { filter: brightness(0.96); }
+.pf-time12__toggle:focus-visible { outline: 2px solid var(--pf-primary); outline-offset: 1px; }
+.pf-time12__toggle:disabled { opacity: 0.7; cursor: default; }
+.pf-reading-box__control .pf-time12 { flex: 1 1 auto; height: 100%; padding-right: 0.375rem; }
+.pf-reading-box__control .pf-time12 > input { height: 100%; }

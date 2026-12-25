@@ -5,7 +5,8 @@ export type Role = 'DEV_ADMIN' | 'SUPPORT' | 'ADMIN' | 'QC_SUPERVISOR' | 'VIEWER
 export type ReportType = 'RICE' | 'DRYER'
 export type ReportStatus = 'DRAFT' | 'SUBMITTED'
 export type Shift = 'DAY' | 'NIGHT'
-export type LookupKind = 'VARIETY' | 'OPERATOR' | 'SUPERVISOR'
+/** RICE_PROCESS / DRYER_PROCESS: the processes a line can be set to (kept by support). */
+export type LookupKind = 'VARIETY' | 'OPERATOR' | 'SUPERVISOR' | 'RICE_PROCESS' | 'DRYER_PROCESS'
 export type Lang = 'en' | 'te' | 'hi'
 
 export type Values = Record<string, number | null>
@@ -195,8 +196,11 @@ export interface Masters {
   limits: Limit[]
   riceParams: Param[]
   dryerParams: Param[]
+  /** The organization's standard rice reading times, day shift (24-hour "HH:mm"). */
   riceTimes: string[]
   sources: Source[]
+  /** The same for the night shift, in shift order (21:00 … 06:00). */
+  riceNightTimes?: string[]
 }
 
 export interface Audit {
@@ -248,6 +252,12 @@ export interface RiceReport {
   lines: RiceLine[]
   /** Raised on every save; send it back so a save from an out-of-date screen is refused (409). */
   version: number
+  /** Standard reading times left out of this report. */
+  skippedTimes?: string[]
+  /** Average of each column over every reading of every rice mill shown. */
+  millAverages?: Record<string, number>
+  /** Average yielding of the rice mills shown. */
+  millYielding?: number | null
 }
 
 export interface RiceReportRequest {
@@ -258,6 +268,8 @@ export interface RiceReportRequest {
   lines: RiceLine[]
   /** The report's version loaded (null for a report not yet saved). */
   version: number | null
+  /** Standard reading times left out of this report; sent only when changed. */
+  skippedTimes?: string[]
 }
 
 export interface DryerRow {
@@ -296,6 +308,8 @@ export interface DryerReport {
   sections: DryerSection[]
   /** Raised on every save; send it back so a save from an out-of-date screen is refused (409). */
   version: number
+  /** Average of each averaged column over every batch of every dryer line shown. */
+  lineAverages?: Values
 }
 
 export interface DryerReportRequest {

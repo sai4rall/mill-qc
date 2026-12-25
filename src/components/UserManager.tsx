@@ -5,7 +5,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useAuth } from '../auth/auth'
 import { ApiError, type api } from '../lib/api'
-import { accept, checkPerson, checkUsername, PERSON_CHARS, USERNAME_CHARS } from '../lib/validation'
+import { accept, checkPerson, checkUsername, PERSON_CHARS, PERSON_MAX, USERNAME_CHARS, USERNAME_MAX } from '../lib/validation'
 import { formatDateTime } from '../lib/dates'
 import { assignableRoles, checkAssignment, describeAssignment, isLimitedRole, rank, sortLines } from '../lib/assignment'
 import type { AdminUser, Masters, Role, UserWithPassword } from '../lib/types'
@@ -36,6 +36,8 @@ export function UserManager(props: { client: Client; queryKey: unknown[]; title:
   const [editing, setEditing] = useState<AdminUser | 'new' | null>(null)
   const [resetting, setResetting] = useState<AdminUser | null>(null)
   const [deleting, setDeleting] = useState<AdminUser | null>(null)
+  // Switched-off accounts are left out unless asked for.
+  const [showInactive, setShowInactive] = useState(false)
   const remove = useMutation({
     mutationFn: (u: AdminUser) => client.del(`/admin/users/${u.id}`),
     onSuccess: () => {
@@ -61,6 +63,9 @@ export function UserManager(props: { client: Client; queryKey: unknown[]; title:
   if (users.isError) return <Empty icon={Icon.error} title={t('errors.loadFailed')} text={errorMessage(users.error, t)} />
   if (!users.data) return <Skeleton style={{ height: '16rem', borderRadius: 'var(--pf-radius-card)' }} />
 
+  const inactiveCount = users.data.filter((u) => !u.active).length
+  const shown = showInactive ? users.data : users.data.filter((u) => u.active)
+
   return (
     <section className={props.compact ? 'pf-user-manager' : 'pf-card'}>
       <header className="pf-card__header">
@@ -68,11 +73,17 @@ export function UserManager(props: { client: Client; queryKey: unknown[]; title:
           <h2 className="pf-card__title">{props.title}</h2>
           {props.subtitle && <p className="pf-card__subtitle">{props.subtitle}</p>}
         </div>
-        {!props.resetOnly && (
-          <button type="button" className="pf-btn pf-btn--primary pf-btn--sm" onClick={() => setEditing('new')}>
-            <Icon.addUser aria-hidden /> {t('settings.addUser')}
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-4">
+          <label className="flex cursor-pointer items-center gap-2">
+            <Switch checked={showInactive} onChange={setShowInactive} label={t('settings.showInactive', { count: inactiveCount })} />
+            <span className="text-sm">{t('settings.showInactive', { count: inactiveCount })}</span>
+          </label>
+          {!props.resetOnly && (
+            <button type="button" className="pf-btn pf-btn--primary pf-btn--sm" onClick={() => setEditing('new')}>
+              <Icon.addUser aria-hidden /> {t('settings.addUser')}
+            </button>
+          )}
+        </div>
       </header>
       <div className="overflow-x-auto">
         <table className="pf-table">
@@ -91,7 +102,14 @@ export function UserManager(props: { client: Client; queryKey: unknown[]; title:
             </tr>
           </thead>
           <tbody>
-            {users.data.map((u) => (
+            {shown.length === 0 && (
+              <tr>
+                <td colSpan={6} className="pf-muted text-center">
+                  {t('settings.noActiveUsers')}
+                </td>
+              </tr>
+            )}
+            {shown.map((u) => (
               <tr key={u.id} className={u.active ? '' : 'opacity-60'}>
                 <td>
                   <div className="flex items-center gap-3">
@@ -283,7 +301,7 @@ function UserDialog({ user, onClose, onCreated, onSaved, t, client, queryKey, ro
             onChange={(e) => setUsername((prev) => accept(e.target.value.toLowerCase().trim(), prev, USERNAME_CHARS))}
             disabled={!!user}
             required
-            maxLength={50}
+            maxLength={USERNAME_MAX}
             aria-invalid={fields.username ? true : undefined}
             autoComplete="off"
             autoFocus={!user}
@@ -296,7 +314,7 @@ function UserDialog({ user, onClose, onCreated, onSaved, t, client, queryKey, ro
             value={fullName}
             onChange={(e) => setFullName((prev) => accept(e.target.value, prev, PERSON_CHARS))}
             required
-            maxLength={100}
+            maxLength={PERSON_MAX}
             aria-invalid={fields.fullName ? true : undefined}
             autoFocus={!!user}
           />

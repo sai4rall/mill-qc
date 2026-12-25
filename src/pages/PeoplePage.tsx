@@ -10,7 +10,7 @@ import { toast } from '../components/toast'
 import { ConfirmDialog, Empty, errorMessage, Field, Modal, PageHeader, Segmented, Skeleton, Spinner, Switch } from '../components/ui'
 import { api } from '../lib/api'
 import { formatDateTime } from '../lib/dates'
-import { accept, checkPerson, checkUsername, fieldError, PERSON_CHARS, USERNAME_CHARS } from '../lib/validation'
+import { accept, checkPerson, checkUsername, fieldError, PERSON_CHARS, PERSON_MAX, USERNAME_CHARS, USERNAME_MAX } from '../lib/validation'
 import type { PlatformUser, Role, UserWithPassword } from '../lib/types'
 
 const KEY = ['dev-users']
@@ -233,10 +233,10 @@ function AddStaffDialog({ onClose, onCreated }: { onClose: () => void; onCreated
         }}
       >
         <Field label={t('settings.username')} hint={t('settings.usernameHint')} htmlFor="staff-user">
-          <input id="staff-user" className="pf-input pf-num" value={username} onChange={(e) => setUsername((p) => accept(e.target.value.toLowerCase().trim(), p, USERNAME_CHARS))} required maxLength={50} autoComplete="off" autoFocus />
+          <input id="staff-user" className="pf-input pf-num" value={username} onChange={(e) => setUsername((p) => accept(e.target.value.toLowerCase().trim(), p, USERNAME_CHARS))} required maxLength={USERNAME_MAX} autoComplete="off" autoFocus />
         </Field>
         <Field label={t('settings.fullName')} htmlFor="staff-name">
-          <input id="staff-name" className="pf-input" value={fullName} onChange={(e) => setFullName((p) => accept(e.target.value, p, PERSON_CHARS))} required maxLength={100} />
+          <input id="staff-name" className="pf-input" value={fullName} onChange={(e) => setFullName((p) => accept(e.target.value, p, PERSON_CHARS))} required maxLength={PERSON_MAX} />
         </Field>
         <div className="pf-field">
           <span className="pf-field__label">{t('settings.role')}</span>

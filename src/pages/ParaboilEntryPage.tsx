@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../auth/auth'
 import { Icon } from '../components/icons'
+import { TimeInput12 } from '../components/TimeInput12'
 import { ViewerAlert } from '../components/ReportBits'
 import { toast } from '../components/toast'
 import { BreachBar, CheckItem, DraftPill, LimitDialog, limitHint, ReadingField, Steps, SubmitCard, type Breach, type Step } from '../components/Wizard'
@@ -15,7 +16,9 @@ import { accept, allowTime, checkLabel, FREE_TEXT_CHARS, NUMBERING_CHARS } from 
 import { api, ApiError } from '../lib/api'
 import { useAutosave, type BuildResult } from '../lib/autosave'
 import { LineTracker } from '../lib/lineSaves'
-import { formatDate, isISODate, normalizeTime, todayISO } from '../lib/dates'
+import { formatDate,
+  formatDateTime,
+  formatTime, isISODate, normalizeTime, todayISO } from '../lib/dates'
 import { useLeaveGuard } from '../lib/hooks'
 import { activeUnits, dryerLabel, linesOf, lookupNames, useMasters, type DryerTextKey } from '../lib/masters'
 import { downloadExcel, downloadPdf } from '../lib/exports'
@@ -65,7 +68,9 @@ export function newRow(line: Pick<Line, 'defaultVariety'>, prev?: RowForm): RowF
 
 /** Same rule as the server: a batch counts when it has a time, a batch number, a remark or any reading. */
 function entered(row: RowForm | undefined): boolean {
-  return !!row && !!(row.time.trim() || row.batchNo.trim() || row.remarks.trim() || Object.values(row.values).some((v) => parseValue(v).value !== null))
+  return (
+    !!row && !!(row.time.trim() || row.batchNo.trim() || row.remarks.trim() || Object.values(row.values).some((v) => parseValue(v).value !== null)
+    ))
 }
 
 function toForm(report: DryerReport | null, lines: Line[]): Form {
@@ -119,6 +124,18 @@ export default function ParaboilEntryPage() {
   const params = useMemo(() => masters.data?.dryerParams ?? [], [masters.data])
   const limits = useMemo(() => limitBook(masters.data?.limits ?? [], 'DRYER'), [masters.data])
 
+  // Operators (operator accounts) and QC supervisors (supervisor accounts) who work in this unit.
+  const people = useQuery({
+    queryKey: ['people', unitId],
+    queryFn: ({ signal }) =>
+      api.get<{ operators: string[]; supervisors: string[] }>(
+        '/masters/people',
+        { unitId },
+        signal,
+      ),
+    enabled: unitId !== null,
+  })
+
   const report = useQuery({
     queryKey: ['dryer-report', unitId, date],
     queryFn: ({ signal }) => api.get<DryerReport | null>('/dryer-reports', { unitId, date }, signal),
@@ -134,7 +151,8 @@ export default function ParaboilEntryPage() {
   // Each dryer line is saved and submitted on its own (several QC people can share one report).
   const tracker = useRef(new LineTracker()).current
   const lineLocked = (lineId: number) => tracker.locked(lineId)
-  const step: Step = locked ? 3 : stepParam === 1 || stepParam === 3 ? stepParam : 2
+  // A submitted report opens on its review; step 1 stays reachable to pick another day or unit.
+  const step: Step = stepParam === 1 ? 1 : locked ? 3 : stepParam === 3 ? 3 : 2
 
   // The version of the report on this screen, updated the moment a save answers (see the rice page).
   const versionRef = useRef<number | null>(null)
@@ -166,7 +184,8 @@ export default function ParaboilEntryPage() {
         }
         const textError = checkLabel(r.variety, t, 30, false) ?? checkNumbering(r.batchNo) ?? checkNumbering(r.dryersNo) ?? checkNumbering(r.siloNo)
           ?? checkLabel(r.operator, t, 100, false) ?? checkLabel(r.qcSupervisor, t, 100, false) ?? (FREE_TEXT_CHARS.test(r.remarks) && r.remarks.length <= 200 ? null : t('validation.remarks'))
-        if (textError) return { error: `${line.code} · ${t('paraboil.row', { row: i + 1 })}: ${textError}` }
+        if (textError) return { error: `${line.code} · ${t("paraboil.row", { row: i + 1 })}: ${textError}`,
+          }
         const clean = (s: string) => s.trim() || null
         out.push({
           time,
@@ -261,6 +280,13 @@ export default function ParaboilEntryPage() {
     }
   }, [current, lines, sel?.key, key])
   const selLine = lines.find((l) => l.id === sel?.lineId) ?? lines[0]
+  // Another line or batch (Save & add next batch, the line buttons, a batch of the list): back to the top, where its form starts.
+  useEffect(() => {
+    if (step === 2 && window.scrollY > 0)
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    // only when the batch changes, not on every render
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sel?.lineId, sel?.index])
   // A submitted dryer line stays locked while the others of the report can still be recorded.
   const selLocked = !!selLine && lineLocked(selLine.id)
   const lineReadOnly = readOnly || selLocked
@@ -321,6 +347,14 @@ export default function ParaboilEntryPage() {
           void saveBatch(addNext)
         },
       })
+      return
+    }
+    // Something on the form cannot be saved (e.g. the time 44:44): say what, instead of a bare "Not saved".
+    const built = current ? buildSections(current.form) : null
+    if (built && !Array.isArray(built)) {
+      toast.error(built.error)
+      if (row.time.trim() && !normalizeTime(row.time))
+        document.getElementById('pb-time')?.focus()
       return
     }
     const ok = await autosave.flush()
@@ -385,7 +419,9 @@ export default function ParaboilEntryPage() {
 
   // ---------------------------------------------------------------- page
 
-  if (masters.isError) return <Empty icon={Icon.error} title={t('errors.loadFailed')} text={errorMessage(masters.error, t)} />
+  if(masters.isError) return (
+      <Empty icon={Icon.error} title={t('errors.loadFailed')} text={errorMessage(masters.error, t)} />
+    )
 
   const longDate = formatDate(date, i18n.language, 'long')
   const shortDate = formatDate(date, i18n.language, 'short')
@@ -412,13 +448,14 @@ export default function ParaboilEntryPage() {
   const steps = (
     <Steps
       current={step}
-      onGo={locked ? undefined : setStep}
+      complete={locked && step === 3}
+      onGo={locked ? (s) => s === 1 && setStep(1) : setStep}
       steps={[
         {
           title: t('paraboilWizard.chooseTitle'),
           detail: step === 1 ? t('paraboilWizard.chooseDetail') : `${shortDate} · ${unit?.name ?? ''}`,
           action:
-            step !== 1 && !locked ? (
+            step !== 1 ? (
               <button type="button" className="pf-steps__change" onClick={() => setStep(1)}>
                 {t('wizard.change')}
               </button>
@@ -428,7 +465,14 @@ export default function ParaboilEntryPage() {
           title: t('paraboilWizard.addTitle'),
           detail: step > 2 ? t('paraboilWizard.onLines', { count: totalBatches, lines: linesWithBatches.length }) : t('paraboilWizard.addDetail'),
         },
-        { title: t('riceWizard.reviewTitle'), detail: t('paraboilWizard.reviewDetail') },
+        { title: t('riceWizard.reviewTitle'), detail: locked
+            ? meta?.audit.submittedBy
+              ? t('wizard.submittedDetail', {
+                  name: meta.audit.submittedBy,
+                  time: formatDateTime(meta.audit.submittedAt, i18n.language),
+                })
+              : t('wizard.submittedLocked')
+            : t('paraboilWizard.reviewDetail') },
       ]}
     />
   )
@@ -512,7 +556,12 @@ export default function ParaboilEntryPage() {
 
   const md = masters.data as Masters
   const last = batchesOf(selLine.id).filter((r) => r !== row).slice(-1)[0]
-  const options = (kind: 'VARIETY' | 'OPERATOR' | 'SUPERVISOR', currentValue: string) => [...new Set([...(currentValue ? [currentValue] : []), ...lookupNames(md, kind)])]
+  const withCurrent = (names: string[], currentValue: string) => [...new Set([...(currentValue ? [currentValue] : []), ...names]),
+  ]
+  const options = (kind: 'VARIETY', currentValue: string) =>
+    withCurrent(lookupNames(md, kind), currentValue)
+  const operators = people.data?.operators ?? []
+  const supervisors = people.data?.supervisors ?? []
   const paramByKey = new Map(params.map((p) => [p.key, p]))
 
   return (
@@ -543,10 +592,14 @@ export default function ParaboilEntryPage() {
                 {lines.map((l) => (
                   <button key={l.id} type="button" role="radio" aria-checked={l.id === selLine.id} className="pf-line-picker__btn" data-stack onClick={() => selectLine(l.id)}>
                     <span className="pf-line-picker__code">
-                      {l.code} {lineLocked(l.id) && <Icon.lock aria-label={t('lineState.submitted')} width={14} height={14} />}
+                      {l.code} {' '}
+                      {lineLocked(l.id) && (
+                        <Icon.lock aria-label={t('lineState.submitted')} width={14} height={14} />
+                      )}
                     </span>
                     <span className="pf-line-picker__sub">
-                      {l.processLabel ? `${l.processLabel.replace(/\s+process$/i, '')} · ` : ''}
+                      {l.processLabel ? `${l.processLabel.replace(/\s+process$/i, '')} · `
+                        : ''}
                       {t('paraboilWizard.today', { count: batchesOf(l.id).length })}
                     </span>
                   </button>
@@ -564,10 +617,18 @@ export default function ParaboilEntryPage() {
             <div className="pf-wizard-section">
               <span className="pf-wizard-section__caps">{t('paraboilWizard.details')}</span>
               <div className="pf-reading-grid">
-                <TextBox id="pb-time" label={t('cols.time')} value={row.time} placeholder="hh:mm" readOnly={lineReadOnly} allowed={allowTime} maxLength={5} inputMode="numeric" refusedHint={t('validation.timeTyping')} onChange={(v) => setField('time', v)} onBlur={() => normalizeTime(row.time) && normalizeTime(row.time) !== row.time && setField('time', normalizeTime(row.time)!)}>
+                <TextBox id="pb-time"
+                  time
+                  label={t('cols.time')} value={row.time} placeholder="hh:mm" readOnly={lineReadOnly} allowed={allowTime} maxLength={5} inputMode="numeric" refusedHint={t('validation.timeTyping')}
+                  error={
+                    row.time.trim() && !normalizeTime(row.time)
+                      ? t('validation.timeRange')
+                      : null
+                  }
+                  onChange={(v) => setField('time', v)}>
                   {!lineReadOnly && (
                     <button type="button" className="pf-hint-link" onClick={() => setField('time', nowHHMM())}>
-                      {t('paraboilWizard.now', { time: nowHHMM() })}
+                      {t('paraboilWizard.now', { time: formatTime(nowHHMM()) })}
                     </button>
                   )}
                 </TextBox>
@@ -584,8 +645,14 @@ export default function ParaboilEntryPage() {
                 {paramByKey.get('batchHours') && (
                   <ReadingField id="pb-batchHours" label={dryerLabel(t, 'batchHours', 'Batch hours')} value={row.values.batchHours ?? ''} onChange={(v) => setValue('batchHours', v)} unit={t('paraboilWizard.hrs')} range={limits(selLine.id, 'batchHours')} readOnly={lineReadOnly} />
                 )}
-                <SelectBox id="pb-operator" label={t('cols.operator')} value={row.operator} options={options('OPERATOR', row.operator)} readOnly={lineReadOnly} onChange={(v) => setField('operator', v)} t={t} hint={last?.operator ? t('paraboilWizard.lastBatch', { value: last.operator }) : undefined} />
-                <SelectBox id="pb-qc" label={t('cols.qcSupervisor')} value={row.qcSupervisor} options={options('SUPERVISOR', row.qcSupervisor)} readOnly={lineReadOnly} onChange={(v) => setField('qcSupervisor', v)} t={t} hint={last?.qcSupervisor ? t('paraboilWizard.lastBatch', { value: last.qcSupervisor }) : undefined} />
+                <SelectBox id="pb-operator" label={t('cols.operator')} value={row.operator} options={withCurrent(operators, row.operator)} readOnly={lineReadOnly} onChange={(v) => setField('operator', v)} t={t} hint={
+                    people.isSuccess && operators.length === 0
+                      ? t('paraboilWizard.noOperators')
+                      :last?.operator ? t('paraboilWizard.lastBatch', { value: last.operator }) : undefined} />
+                <SelectBox id="pb-qc" label={t('cols.qcSupervisor')} value={row.qcSupervisor} options={withCurrent(supervisors, row.qcSupervisor)} readOnly={lineReadOnly} onChange={(v) => setField('qcSupervisor', v)} t={t} hint={
+                    people.isSuccess && supervisors.length === 0
+                      ? t('paraboilWizard.noSupervisors')
+                      :last?.qcSupervisor ? t('paraboilWizard.lastBatch', { value: last.qcSupervisor }) : undefined} />
               </div>
             </div>
 
@@ -617,7 +684,8 @@ export default function ParaboilEntryPage() {
 
             <div className="pf-field">
               <label className="pf-field__label" htmlFor="pb-remarks">
-                {t('cols.remarks')} <span className="pf-muted font-normal">({t('paraboilWizard.optional')})</span>
+                {t('cols.remarks')}{' '}
+                <span className="pf-muted font-normal">({t('paraboilWizard.optional')})</span>
               </label>
               <textarea id="pb-remarks" className="pf-textarea pf-textarea--lg" rows={3} placeholder={t('paraboilWizard.remarksHint')} value={row.remarks} readOnly={lineReadOnly} maxLength={200} onChange={(e) => setField('remarks', accept(e.target.value, row.remarks, FREE_TEXT_CHARS))} />
             </div>
@@ -629,7 +697,9 @@ export default function ParaboilEntryPage() {
                 <button type="button" className="pf-btn pf-btn--ghost pf-btn--lg" onClick={clearBatch} disabled={!entered(row)}>
                   {t('wizard.clear')}
                 </button>
-                {!entered(row) && <span className="pf-muted text-[length:var(--pf-text-sm)]">{t('paraboilWizard.fillIn')}</span>}
+                {!entered(row) && (
+                  <span className="pf-muted text-[length:var(--pf-text-sm)]">{t('paraboilWizard.fillIn')}</span>
+                )}
                 <span className="flex-1" />
                 <button type="button" className="pf-btn pf-btn--lg" onClick={() => void saveBatch(false)} disabled={!entered(row)}>
                   {t('paraboilWizard.saveBatch')}
@@ -656,14 +726,22 @@ export default function ParaboilEntryPage() {
                   return (
                     <li key={i} className="pf-batch-list__item" data-state={isSel ? 'current' : flags.length ? 'flag' : 'done'}>
                       <span className="pf-batch-list__icon" aria-hidden>
-                        {isSel ? n : flags.length ? <Icon.flag /> : <Icon.check />}
+                        {isSel ? (
+                          n
+                        ) : flags.length ? (
+                          <Icon.flag />
+                        ) : (
+                          <Icon.check />
+                        )}
                       </span>
                       <span className="min-w-0 flex-1">
                         <strong>
                           #{n}
-                          {r.time ? ` · ${normalizeTime(r.time) ?? r.time}` : ''}
-                          {r.batchNo ? ` · ${t('paraboilWizard.batch', { batch: r.batchNo })}` : ''}
-                          {!entered(r) && !r.time ? ` · ${t('paraboilWizard.nextBatch')}` : ''}
+                          {r.time ? ` · ${formatTime(r.time)}` : ''}
+                          {r.batchNo ? ` · ${t("paraboilWizard.batch", { batch: r.batchNo })}`
+                            : ''}
+                          {!entered(r) && !r.time ? ` · ${t('paraboilWizard.nextBatch')}`
+                            : ''}
                         </strong>
                         <small>
                           {isSel && !entered(r)
@@ -671,9 +749,17 @@ export default function ParaboilEntryPage() {
                             : isSel
                               ? t('paraboilWizard.beingEntered')
                               : `${['mc', 'broken', 'dd']
-                                  .filter((k) => parseValue(r.values[k]).value !== null)
-                                  .map((k) => `${dryerLabel(t, k, k)} ${fmt(parseValue(r.values[k]).value, 1)}`)
-                                  .join(' · ')} · ${flags.length ? t('entry.outOfLimit', { count: flags.length }) : t('dashboard.allGood').toLowerCase()}`}
+                                  .filter(
+                                    (k) =>
+                                      parseValue(r.values[k]).value !== null,
+                                  )
+                                  .map(
+                                    (k) =>
+                                      `${dryerLabel(t, k, k)} ${fmt(parseValue(r.values[k]).value, 1)}`,
+                                  )
+                                  .join(
+                                    " · ",
+                                  )} · ${flags.length ? t("entry.outOfLimit", { count: flags.length }) : t("dashboard.allGood").toLowerCase()}`}
                         </small>
                       </span>
                       {!isSel && (
@@ -701,7 +787,11 @@ export default function ParaboilEntryPage() {
                       <button type="button" className="pf-line-status__item" onClick={() => selectLine(l.id)}>
                         <span className="pf-code">{l.code}</span>
                         <span className="flex-1">{n ? t('paraboilWizard.batchesSaved', { count: n }) : t('paraboilWizard.noBatches')}</span>
-                        {n > 0 && (out > 0 ? <span className="pf-chip pf-chip--flag">{t('entry.outOfLimit', { count: out })}</span> : <span className="pf-chip pf-chip--ok">{t('dashboard.allGood')}</span>)}
+                        {n > 0 && (out > 0 ? (
+                            <span className="pf-chip pf-chip--flag">{t('entry.outOfLimit', { count: out })}</span>
+                          ) : (
+                            <span className="pf-chip pf-chip--ok">{t('dashboard.allGood')}</span>
+                          ))}
                       </button>
                     </li>
                   )
@@ -725,7 +815,14 @@ export default function ParaboilEntryPage() {
 
       {step === 3 && (
         <>
-          <div className="pf-wizard-grid">
+          {/* Once submitted the checklist has done its job: only the submitted card (view, download, reopen) stays. */}
+          <div className={
+              locked
+                ? 'pf-wizard-grid pf-wizard-grid--single'
+                : 'pf-wizard-grid'
+            }
+          >
+            {!locked && (
             <section className="pf-card pf-card--pad pf-wizard-card pf-rise-2" aria-labelledby="before-submit">
               <h2 id="before-submit" className="pf-card__title">
                 {t('wizard.beforeSubmit')}
@@ -746,35 +843,59 @@ export default function ParaboilEntryPage() {
                       tone={missing === 0 ? 'ok' : 'todo'}
                       title={missing === 0 ? t('paraboilWizard.namesSet') : t('paraboilWizard.namesMissing', { count: missing })}
                       detail={`${ops.slice(0, 3).join(', ')}${ops.length > 3 ? ` ${t('paraboilWizard.andMore', { count: ops.length - 3 })}` : ''}${qcs.length ? ` · ${qcs.join(', ')}` : ''}`}
-                    />
-                  )
-                })()}
+                      />
+                    )
+                  })()}
                 {flaggedAll.length > 0 && (
-                  <CheckItem
-                    tone="flag"
-                    title={t('riceWizard.flagged', { count: flaggedAll.length })}
-                    detail={
-                      <>
-                        {flaggedAll
-                          .slice(0, 4)
-                          .map((b) => `${b.line} · ${t('cols.batchNo').toLowerCase()} ${b.batch || '—'} · ${b.label} ${fmt(b.value)} (${limitHint(t, b.range).replace(/^.*?:\s*/, '')})`)
-                          .join(' · ')}
+                    <CheckItem
+                      tone="flag"
+                      title={t("riceWizard.flagged", {
+                        count: flaggedAll.length,
+                      })}
+                      detail={
+                        <>
+                          {flaggedAll
+                            .slice(0, 4)
+                            .map(
+                              (b) =>
+                                `${b.line} · ${t('cols.batchNo').toLowerCase()} ${b.batch || '—'} · ${b.label} ${fmt(b.value)} (${limitHint(t, b.range).replace(/^.*?:\s*/, '')})`,
+                            )
+                            .join(" · ")}
                         . {t('riceWizard.checkedWhenTyped')}
-                      </>
-                    }
-                    action={
-                      <button type="button" className="pf-btn pf-btn--sm" onClick={() => document.getElementById('night-sheet')?.scrollIntoView({ behavior: 'smooth' })}>
+                        </>
+                      }
+                      action={
+                        <button
+                          type="button"
+                          className="pf-btn pf-btn--sm"
+                          onClick={() =>
+                            document
+                              .getElementById("night-sheet")
+                              ?.scrollIntoView({ behavior: "smooth" })
+                          }
+                        >
                         {t('wizard.show')}
-                      </button>
-                    }
-                  />
-                )}
-                {(() => {
-                  const blank = lines.flatMap((l) => batchesOf(l.id)).filter((r) => parseValue(r.values.halfBoiled).value === null).length
-                  return blank > 0 ? <CheckItem tone="info" title={t('paraboilWizard.halfBlank', { count: blank })} detail={t('paraboilWizard.halfBlankDetail')} /> : null
-                })()}
-              </ul>
-            </section>
+                        </button>
+                      }
+                    />
+                  )}
+                  {(() => {
+                    const blank = lines
+                      .flatMap((l) => batchesOf(l.id))
+                      .filter(
+                        (r) => parseValue(r.values.halfBoiled).value === null,
+                      ).length
+                    return blank > 0 ? (
+                      <CheckItem
+                        tone="info"
+                        title={t("paraboilWizard.halfBlank", { count: blank })}
+                        detail={t("paraboilWizard.halfBlankDetail")}
+                      />
+                    ) : null
+                  })()}
+                </ul>
+              </section>
+            )}
             <aside className="pf-wizard-side">
               <SubmitCard
                 status={meta?.status ?? null}
@@ -789,22 +910,38 @@ export default function ParaboilEntryPage() {
                 onView={() => meta && navigate(`/reports/paraboil/${meta.id}`)}
                 onSubmit={async () => {
                   if (!meta) return
-                  const res = await act(() => api.post<DryerReport>(`/dryer-reports/${meta.id}/submit`), t('entry.submitted'))
+                  const res = await act(
+                    () =>
+                      api.post<DryerReport>(`/dryer-reports/${meta.id}/submit`),
+                    t("entry.submitted"),
+                  )
                   if (res) replaceWith(res)
                 }}
                 onReopen={async () => {
                   if (!meta) return
-                  const res = await act(() => api.post<DryerReport>(`/dryer-reports/${meta.id}/reopen`), t('entry.reopened'))
+                  const res = await act(
+                    () =>
+                      api.post<DryerReport>(`/dryer-reports/${meta.id}/reopen`),
+                    t("entry.reopened"),
+                  )
                   if (res) {
                     replaceWith(res)
                     setStep(2)
                   }
                 }}
                 onExcel={async () => {
-                  if (meta) await act(() => downloadExcel('DRYER', meta.id, date), t('reports.excelReady'))
+                  if (meta)
+                    await act(
+                      () => downloadExcel("DRYER", meta.id, date),
+                      t("reports.excelReady"),
+                    )
                 }}
                 onPdf={async () => {
-                  if (meta) await act(() => downloadPdf('DRYER', meta.id, md), t('reports.pdfReady'))
+                  if (meta)
+                    await act(
+                      () => downloadPdf("DRYER", meta.id, md),
+                      t("reports.pdfReady"),
+                    )
                 }}
               />
             </aside>
@@ -825,7 +962,9 @@ export default function ParaboilEntryPage() {
       <LimitDialog
         open={!!dialog}
         breach={dialog?.breach ?? null}
-        context={[selLine.code, row.batchNo && `${t('cols.batchNo').toLowerCase()} ${row.batchNo}`, normalizeTime(row.time), row.variety && `${t('cols.variety').toLowerCase()} ${row.variety}`].filter(Boolean).join(' · ')}
+        context={[selLine.code, row.batchNo && `${t('cols.batchNo').toLowerCase()} ${row.batchNo}`,
+          row.time.trim() && formatTime(row.time), row.variety && `${t('cols.variety').toLowerCase()} ${row.variety}`,
+        ].filter(Boolean).join(' · ')}
         scope={dialog && ownLimit(md.limits, selLine.id, dialog.breach.key) ? t('wizard.limitFor', { line: selLine.code }) : t('wizard.limitAll')}
         onChange={() => {
           const k = dialog?.breach.key
@@ -856,19 +995,45 @@ function TextBox(props: {
   maxLength: number
   refusedHint: string
   inputMode?: 'text' | 'numeric'
+  /** A problem with the whole value (e.g. 44:44 is no time), shown once the person has left the box. */
+  error?: string | null
+  /** A time: shown and typed in 12-hour form with an AM / PM switch; the value stays 24-hour. */
+  time?: boolean
 }) {
   const [refused, setRefused] = useState(false)
+  const [focused, setFocused] = useState(false)
+  const shownError = !focused && !refused && props.error ? props.error : null
   useEffect(() => {
     if (!refused) return
     const id = window.setTimeout(() => setRefused(false), 2500)
     return () => window.clearTimeout(id)
   }, [refused])
   return (
-    <div className="pf-reading-box" data-state={refused ? 'invalid' : undefined}>
+    <div className="pf-reading-box" data-state={refused || shownError ? 'invalid' : undefined}>
       <label className="pf-reading-box__label" htmlFor={props.id}>
         {props.label}
       </label>
       <div className="pf-reading-box__control">
+        {props.time ? (
+          <TimeInput12
+          id={props.id}
+            inputClassName="pf-reading-box__input"
+          value={props.value}
+          readOnly={props.readOnly}
+            invalid={refused || !!shownError}
+            describedBy={`${props.id}-hint`}
+            onChange={(v) => {
+              setRefused(false)
+              props.onChange(v)
+            }}
+            onRefused={() => setRefused(true)}
+            onFocus={() => setFocused(true)}
+            onBlur={() => {
+              setFocused(false)
+              props.onBlur?.()
+            }}
+          />
+        ) : (
         <input
           id={props.id}
           className="pf-reading-box__input"
@@ -878,17 +1043,27 @@ function TextBox(props: {
           placeholder={props.placeholder}
           value={props.value}
           readOnly={props.readOnly}
-          aria-invalid={refused ? true : undefined}
+          aria-invalid={refused || shownError ? true : undefined}
+            aria-describedby={`${props.id}-hint`}
           onChange={(e) => {
             const next = e.target.value
             const ok = typeof props.allowed === 'function' ? props.allowed(next) : props.allowed.test(next)
             setRefused(!ok)
             if (ok) props.onChange(next)
           }}
-          onBlur={props.onBlur}
+            onFocus={() => setFocused(true)}
+          onBlur={() => {
+              setFocused(false)
+              props.onBlur?.()
+            }}
         />
+        )}
       </div>
-      <span className="pf-reading-box__hint">{refused ? props.refusedHint : props.children}</span>
+      <span
+        id={`${props.id}-hint`}
+        className="pf-reading-box__hint"
+        role={shownError ? 'alert' : undefined}
+      >{refused ? props.refusedHint : (shownError ?? props.children)}</span>
     </div>
   )
 }
@@ -996,7 +1171,11 @@ function NightSheet(props: {
                         {fmt(average(rows.map((r) => parseValue(r.values[k]).value)))}
                       </td>
                     ))}
-                    <td>{rows.length > 0 && (out > 0 ? <span className="pf-chip pf-chip--flag"><Icon.flag aria-hidden />{t('entry.outOfLimit', { count: out })}</span> : <span className="pf-chip pf-chip--ok">{t('dashboard.allGood')}</span>)}</td>
+                    <td>{rows.length > 0 && (out > 0 ? (
+                          <span className="pf-chip pf-chip--flag"><Icon.flag aria-hidden />{t('entry.outOfLimit', { count: out })}</span>
+                        ) : (
+                          <span className="pf-chip pf-chip--ok">{t('dashboard.allGood')}</span>
+                        ))}</td>
                     <td className="pf-table__actions">
                       {rows.length > 0 && (
                         <button type="button" className="pf-btn" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : l.id)}>
@@ -1024,7 +1203,7 @@ function NightSheet(props: {
                                   <td>{i + 1}</td>
                                   {columns.map((c) => {
                                     if (c.kind === 'text') {
-                                      const v = c.key === 'time' ? normalizeTime(r.time) ?? r.time : r[c.key as DryerTextKey]
+                                      const v = c.key === 'time' ? formatTime(r.time) : r[c.key as DryerTextKey]
                                       return <td key={c.key}>{v || '–'}</td>
                                     }
                                     const v = parseValue(r.values[c.key]).value
@@ -1045,7 +1224,9 @@ function NightSheet(props: {
                             </tbody>
                           </table>
                         </div>
-                        {props.onOpen && <p className="pf-muted mt-2 text-[length:var(--pf-text-sm)]">{t('paraboilWizard.clickHint')}</p>}
+                        {props.onOpen && (
+                          <p className="pf-muted mt-2 text-[length:var(--pf-text-sm)]">{t('paraboilWizard.clickHint')}</p>
+                        )}
                       </td>
                     </tr>
                   )}

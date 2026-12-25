@@ -6,15 +6,19 @@ import { useSearchParams } from 'react-router-dom'
 import { useAuth } from '../auth/auth'
 import { Icon } from '../components/icons'
 import { UserManager } from '../components/UserManager'
+import { LinesTab, UnitsTab } from '../components/UnitsAndLines'
+import { SourcesTab, VarietiesTab } from '../components/Varieties'
 import { toast } from '../components/toast'
-import { Empty, errorMessage, Field, Modal, PageHeader, Skeleton, Spinner, Switch } from '../components/ui'
+import { Empty, errorMessage, Field, Modal, PageHeader, Skeleton, Spinner } from '../components/ui'
 import { api } from '../lib/api'
 import { dryerLabel, linesOf, mastersKey, riceLabel, useMasters } from '../lib/masters'
 import { describeRange, fmt, parseValue } from '../lib/quality'
-import { accept, allowReading, checkLabel, LABEL_CHARS } from '../lib/validation'
-import type { Limit, Line, Lookup, LookupKind, Masters, ReportType } from '../lib/types'
+import { accept, allowReading } from '../lib/validation'
+import { TimeInput12 } from '../components/TimeInput12'
+import { formatTime, normalizeTime } from '../lib/dates'
+import type { Limit, Line, Masters, ReportType } from '../lib/types'
 
-const TABS = ['limits', 'lists', 'users'] as const
+const TABS = ['limits', 'units', 'lists', 'sources', 'times', 'users'] as const
 type Tab = (typeof TABS)[number]
 
 export default function SettingsPage() {
@@ -27,7 +31,10 @@ export default function SettingsPage() {
   const tab: Tab = tabParam && (tabs as readonly string[]).includes(tabParam) ? tabParam : tabs[0] ?? 'limits'
   const labels: Record<Tab, { label: string; icon: typeof Icon.limits }> = {
     limits: { label: t('settings.tabLimits'), icon: Icon.limits },
-    lists: { label: t('settings.tabLists'), icon: Icon.lists },
+    units: { label: t('settings.tabUnitsLines'), icon: Icon.unit },
+    lists: { label: t('catalog.tabVarieties'), icon: Icon.lists },
+    sources: { label: t('catalog.tabSources'), icon: Icon.lines },
+    times: { label: t('settings.tabTimes'), icon: Icon.clock },
     users: { label: t('settings.tabUsers'), icon: Icon.users },
   }
 
@@ -60,8 +67,17 @@ export default function SettingsPage() {
           <Skeleton style={{ height: '24rem', borderRadius: 'var(--pf-radius-card)' }} />
         ) : tab === 'limits' ? (
           <LimitsTab masters={masters.data} t={t} />
+        ) : tab === 'units' ? (
+          <div className="flex flex-col gap-8">
+            <UnitsTab masters={masters.data} t={t} />
+            <LinesTab masters={masters.data} t={t} />
+          </div>
         ) : tab === 'lists' ? (
           <ListsTab masters={masters.data} t={t} />
+        ) : tab === 'sources' ? (
+          <SourcesTab masters={masters.data} t={t} />
+        ) : tab === 'times' ? (
+          <TimesTab masters={masters.data} t={t} />
         ) : (
           <UserManager client={api} queryKey={['admin-users']} title={t('settings.users')} subtitle={t('settings.roleHelp')} />
         )}
@@ -349,93 +365,120 @@ function LineLimitDialog(props: {
 // ------------------------------------------------------------------ pick lists
 
 function ListsTab({ masters, t }: { masters: Masters; t: TFunction }) {
-  // Varieties are kept by support for each organization (Varieties and sources screen).
-  const kinds: Array<{ kind: LookupKind; title: string }> = [
-    { kind: 'OPERATOR', title: t('settings.operators') },
-    { kind: 'SUPERVISOR', title: t('settings.supervisors') },
-  ]
+  // Operators and QC supervisors are no longer lists: they are the operator and supervisor accounts (Users tab).
   return (
     <>
       <p className="pf-muted text-sm">{t('settings.listsIntro')}</p>
-      <p className="pf-muted text-sm">{t('settings.varietiesBySupport')}</p>
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-        {kinds.map((k) => (
-          <LookupCard key={k.kind} kind={k.kind} title={k.title} items={masters.lookups.filter((l) => l.kind === k.kind)} t={t} />
-        ))}
+        <VarietiesTab masters={masters} t={t} intro={false} />
       </div>
     </>
   )
 }
 
-function LookupCard({ kind, title, items, t }: { kind: LookupKind; title: string; items: Lookup[]; t: TFunction }) {
+
+// ------------------------------------------------------------------ rice reading times
+
+const BUILT_IN_NIGHT = ['21:00', '00:00', '03:00', '06:00']
+const MAX_TIMES = 12
+/** Minutes in shift order: in the night shift the morning hours come after the evening ones. */
+const shiftOrder = (time: string, night: boolean) => {
+  const m = Number(time.slice(0, 2)) * 60 + Number(time.slice(3))
+  return night && m < 720 ? m + 1440 : m
+}
+
+function TimesTab({ masters, t }: { masters: Masters; t: TFunction }) {
   const update = useMastersUpdate()
-  const [name, setName] = useState('')
-  const [editing, setEditing] = useState<{ id: number; name: string } | null>(null)
+  const saved = { day: masters.riceTimes, night: masters.riceNightTimes ?? BUILT_IN_NIGHT }
+  const [day, setDay] = useState(saved.day)
+  const [night, setNight] = useState(saved.night)
+  const changed = day.join() !== saved.day.join() || night.join() !== saved.night.join()
   const save = useMutation({
-    mutationFn: (body: { id?: number; name: string; active: boolean }) =>
-      body.id ? api.put<Lookup>(`/admin/lookups/${body.id}`, { kind, name: body.name, active: body.active }) : api.post<Lookup>('/admin/lookups', { kind, name: body.name, active: true }),
-    onSuccess: () => {
+    mutationFn: () => api.put<{ dayTimes: string[]; nightTimes: string[] }>('/admin/rice-times', { dayTimes: day, nightTimes: night }),
+    onSuccess: (res) => {
+      setDay(res.dayTimes)
+      setNight(res.nightTimes)
       void update.refresh()
-      toast.ok(t('settings.nameSaved'))
-      setName('')
-      setEditing(null)
+      toast.ok(t('settings.timesSaved'))
     },
     onError: (err) => toast.error(errorMessage(err, t)),
   })
-  const sorted = [...items].sort((a, b) => Number(b.active) - Number(a.active) || a.name.localeCompare(b.name))
+  return (
+    <>
+      <p className="pf-muted text-sm">{t('settings.timesIntro')}</p>
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+        <TimeListCard id="day" title={t('settings.dayTimes')} night={false} times={day} onChange={setDay} t={t} />
+        <TimeListCard id="night" title={t('settings.nightTimes')} night times={night} onChange={setNight} t={t} />
+      </div>
+      <div className="flex flex-wrap justify-end gap-2">
+        <button type="button" className="pf-btn" disabled={!changed || save.isPending} onClick={() => { setDay(saved.day); setNight(saved.night) }}>
+          {t('common.cancel')}
+        </button>
+        <button type="button" className="pf-btn pf-btn--primary" disabled={!changed || save.isPending || !day.length || !night.length} onClick={() => save.mutate()}>
+          {save.isPending ? <Spinner /> : <Icon.check aria-hidden />} {t('settings.saveTimes')}
+        </button>
+      </div>
+    </>
+  )
+}
+
+function TimeListCard(props: { id: string; title: string; night: boolean; times: string[]; onChange: (times: string[]) => void; t: TFunction }) {
+  const { t, times } = props
+  const [draft, setDraft] = useState('')
+  const [problem, setProblem] = useState<string | null>(null)
+  const add = (e: FormEvent) => {
+    e.preventDefault()
+    const time = normalizeTime(draft)
+    if (!time) return setProblem(t('validation.timeRange'))
+    if (times.includes(time)) return setProblem(t('settings.timeTwice', { time: formatTime(time) }))
+    if (times.length >= MAX_TIMES) return setProblem(t('settings.timesMax', { count: MAX_TIMES }))
+    props.onChange([...times, time].sort((a, b) => shiftOrder(a, props.night) - shiftOrder(b, props.night)))
+    setDraft('')
+    setProblem(null)
+  }
+  const errorId = `times-${props.id}-error`
   return (
     <section className="pf-card flex flex-col">
       <header className="pf-card__header">
-        <h2 className="pf-card__title">{title}</h2>
-        <span className="pf-chip">{items.filter((i) => i.active).length}</span>
+        <h2 className="pf-card__title">{props.title}</h2>
+        <span className="pf-chip">{times.length}</span>
       </header>
       <ul className="pf-namelist">
-        {sorted.map((item) => (
-          <li key={item.id} className={item.active ? '' : 'opacity-55'}>
-            {editing?.id === item.id ? (
-              <form
-                className="flex flex-1 gap-2"
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  const problem = checkLabel(editing.name, t, 100)
-                  if (problem) return void toast.error(problem)
-                  save.mutate({ id: item.id, name: editing.name.trim(), active: item.active })
-                }}
-              >
-                <input className="pf-input pf-input--sm" value={editing.name} maxLength={100} onChange={(e) => LABEL_CHARS.test(e.target.value) && setEditing({ ...editing, name: e.target.value })} autoFocus aria-label={t('common.name')} />
-                <button type="submit" className="pf-btn pf-btn--primary pf-btn--sm pf-btn--icon" aria-label={t('common.save')}>
-                  <Icon.check aria-hidden />
-                </button>
-                <button type="button" className="pf-btn pf-btn--ghost pf-btn--sm pf-btn--icon" onClick={() => setEditing(null)} aria-label={t('common.cancel')}>
-                  <Icon.close aria-hidden />
-                </button>
-              </form>
-            ) : (
-              <>
-                <span className="flex-1 truncate">{item.name}</span>
-                <button type="button" className="pf-btn pf-btn--ghost pf-btn--sm pf-btn--icon" onClick={() => setEditing({ id: item.id, name: item.name })} aria-label={`${t('common.edit')} ${item.name}`}>
-                  <Icon.edit aria-hidden />
-                </button>
-                <Switch checked={item.active} onChange={(v) => save.mutate({ id: item.id, name: item.name, active: v })} label={`${item.name}: ${item.active ? t('settings.hide') : t('settings.show')}`} />
-              </>
-            )}
+        {times.map((time) => (
+          <li key={time}>
+            <span className="flex-1">{formatTime(time)}</span>
+            <button
+              type="button"
+              className="pf-btn pf-btn--ghost pf-btn--sm pf-btn--icon"
+              disabled={times.length === 1}
+              onClick={() => props.onChange(times.filter((x) => x !== time))}
+              aria-label={t('riceWizard.removeTimeLabel', { time: formatTime(time) })}
+              title={times.length === 1 ? t('settings.timesMin') : t('riceWizard.removeTimeLabel', { time: formatTime(time) })}
+            >
+              <Icon.close aria-hidden />
+            </button>
           </li>
         ))}
       </ul>
-      <form
-        className="mt-auto flex gap-2 border-t border-[var(--pf-line)] p-[var(--pf-card-pad)]"
-        onSubmit={(e) => {
-          e.preventDefault()
-          if (!name.trim()) return
-          const problem = checkLabel(name, t, 100)
-          if (problem) return void toast.error(problem)
-          save.mutate({ name: name.trim(), active: true })
-        }}
-      >
-        <input className="pf-input pf-input--sm" placeholder={t('settings.addName')} aria-label={`${title}: ${t('settings.addName')}`} value={name} onChange={(e) => LABEL_CHARS.test(e.target.value) && setName(e.target.value)} maxLength={100} />
-        <button type="submit" className="pf-btn pf-btn--sm" disabled={!name.trim() || save.isPending}>
+      <form className="mt-auto flex flex-wrap items-center gap-2 border-t border-[var(--pf-line)] p-[var(--pf-card-pad)]" onSubmit={add}>
+        <TimeInput12
+          id={`times-${props.id}`}
+          inputClassName="pf-input w-24"
+          size="md"
+          ariaLabel={`${props.title}: ${t('settings.addTime')}`}
+          invalid={!!problem}
+          describedBy={problem ? errorId : undefined}
+          value={draft}
+          onChange={(v) => { setDraft(v); setProblem(null) }}
+        />
+        <button type="submit" className="pf-btn pf-btn--sm" disabled={!draft.trim()}>
           <Icon.add aria-hidden /> {t('common.add')}
         </button>
+        {problem && (
+          <span id={errorId} className="pf-field__error w-full" role="alert">
+            {problem}
+          </span>
+        )}
       </form>
     </section>
   )

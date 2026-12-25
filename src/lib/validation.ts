@@ -20,17 +20,27 @@ export const FREE_TEXT_CHARS = /^[^<>\x00-\x08\x0B\x0C\x0E-\x1F\x7F]*$/
 /** Truck numbers while typing: letters, digits, spaces and dashes (shown in capitals). */
 export const TRUCK_CHARS = /^[A-Za-z0-9 -]*$/
 
-/** A whole truck number: 4 to 12 letters and digits (spaces and dashes aside), with at least one digit. */
+/**
+ * An Indian registration number, compared without spaces and dashes: state code, RTO number (1–2 digits), series
+ * (0–3 letters), number (1–4 digits, not all zeros) — AP 39 TA 1234, DL 3C AB 1234 — or the BH series, 22 BH 1234 AA.
+ * State codes include the older OR, UA and CT. Same rule as the server (Rules.TRUCK_PLATE).
+ */
+export const TRUCK_PLATE = /^(?:(?:AN|AP|AR|AS|BR|CG|CH|CT|DD|DL|DN|GA|GJ|HP|HR|JH|JK|KA|KL|LA|LD|MH|ML|MN|MP|MZ|NL|OD|OR|PB|PY|RJ|SK|TG|TN|TR|TS|UA|UK|UP|WB)\d{1,2}[A-Z]{0,3}(?!0+$)\d{1,4}|\d{2}BH(?!0{4})\d{4}[A-Z]{1,2})$/
+
+/** A whole truck number in one of the registration formats above. */
 export function checkTruck(value: string, t: TFunction): string | null {
   const v = value.trim()
   if (!v) return t('validation.required')
-  const key = v.replace(/[^A-Za-z0-9]/g, '')
-  if (!TRUCK_CHARS.test(v) || !/^[A-Za-z0-9]/.test(v) || key.length < 4 || key.length > 12 || !/\d/.test(key)) return t('validation.truck')
+  const key = v.replace(/[^A-Za-z0-9]/g, '').toUpperCase()
+  if (!TRUCK_CHARS.test(v) || !/^[A-Za-z0-9]/.test(v) || !TRUCK_PLATE.test(key)) return t('validation.truck')
   return null
 }
 
 /** Usernames: lower-case letters, digits, dot, dash, underscore. */
 export const USERNAME_CHARS = /^[a-z0-9._-]*$/
+/** Longest user ID and full name of a user (the server has the same limits). */
+export const USERNAME_MAX = 20
+export const PERSON_MAX = 50
 
 const STARTS_WITH_LETTER = /^[\p{L}\p{M}]/u
 const STARTS_WITH_LETTER_OR_DIGIT = /^[\p{L}\p{M}\p{N}]/u
@@ -74,7 +84,7 @@ export function checkRequired(value: string, t: TFunction): Check {
 export function checkPerson(value: string, t: TFunction, required = true): Check {
   const v = value.trim()
   if (!v) return required ? t('validation.required') : null
-  if (v.length < 2 || v.length > 100) return t('validation.length', { min: 2, max: 100 })
+  if (v.length < 2 || v.length > PERSON_MAX) return t('validation.length', { min: 2, max: PERSON_MAX })
   if (!PERSON_CHARS.test(v) || !STARTS_WITH_LETTER.test(v)) return t('validation.person')
   return null
 }
@@ -87,10 +97,16 @@ export function checkLabel(value: string, t: TFunction, max: number, required = 
   return null
 }
 
+/** A variety name: a report keeps at most 30 characters for it, and it has to fit the entry screens. */
+export const VARIETY_MAX = 30
+
+/** Line codes are short (RM-1, PB-12): they sit in buttons, chips and table headers. */
+export const LINE_CODE_MAX = 8
+
 export function checkCode(value: string, t: TFunction): Check {
   const v = value.trim()
   if (!v) return t('validation.required')
-  if (v.length > 20) return t('validation.max', { max: 20 })
+  if (v.length > LINE_CODE_MAX) return t('validation.max', { max: LINE_CODE_MAX })
   if (!/^[A-Za-z0-9][A-Za-z0-9/-]*$/.test(v)) return t('validation.code')
   return null
 }
@@ -98,7 +114,7 @@ export function checkCode(value: string, t: TFunction): Check {
 export function checkUsername(value: string, t: TFunction): Check {
   const v = value.trim()
   if (!v) return t('validation.required')
-  if (!/^[a-z0-9._-]{3,50}$/.test(v)) return t('validation.username')
+  if (v.length < 3 || v.length > USERNAME_MAX || !USERNAME_CHARS.test(v)) return t('validation.username')
   return null
 }
 

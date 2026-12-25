@@ -22,13 +22,15 @@ export function SourcePicker(props: {
   // Names chosen earlier that have since been switched off still show, so the choice is never silently lost.
   const names = [...all, ...(value ?? []).filter((n) => !all.includes(n))]
   const mixed = value === undefined
-  const chosen = mixed ? all : value
+  // Ticked in the menu: nothing while mixed (only "Mixed" is ticked), else the sources picked.
+  const chosen = mixed ? [] : value
   const summary = mixed ? t('sources.mixed') : t('sources.only', { names: chosen.join(', ') })
 
+  // While mixed, clicking a source picks just that one; after that each click adds or removes one. Removing the last
+  // one, or picking every source, is mixed again.
   const toggle = (name: string) => {
     const next = chosen.includes(name) ? chosen.filter((n) => n !== name) : names.filter((n) => n === name || chosen.includes(n))
-    if (next.length === 0) return // at least one source
-    const isMixed = all.length > 0 && next.length === all.length && all.every((n) => next.includes(n))
+    const isMixed = next.length === 0 || (next.length === all.length && all.every((n) => next.includes(n)))
     props.onChange(isMixed ? undefined : next)
   }
 
@@ -74,7 +76,6 @@ export function SourcePicker(props: {
               key={name}
               className="pf-menu__item"
               checked={chosen.includes(name)}
-              disabled={chosen.length === 1 && chosen.includes(name)}
               onSelect={(e) => {
                 e.preventDefault()
                 toggle(name)

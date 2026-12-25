@@ -21,15 +21,19 @@ export interface StepInfo {
   action?: ReactNode
 }
 
-/** 1 · Choose the day — 2 · Enter readings — 3 · Review and submit. */
-export function Steps({ steps, current, onGo }: { steps: [StepInfo, StepInfo, StepInfo]; current: Step; onGo?: (step: Step) => void }) {
+/**
+ * 1 · Choose the day — 2 · Enter readings — 3 · Review and submit.
+ * {@code complete}: the report is submitted, so every step shows as done (ticked) and none as still open.
+ */
+export function Steps({ steps, current, onGo, complete }: { steps: [StepInfo, StepInfo, StepInfo]; current: Step; onGo?: (step: Step) => void; complete?: boolean }) {
   const { t } = useTranslation()
   return (
     <ol className="pf-steps pf-rise-2" aria-label={t('wizard.steps')}>
       {steps.map((s, i) => {
         const n = (i + 1) as Step
-        const state = n < current ? 'done' : n === current ? 'current' : 'todo'
-        const clickable = !!onGo && n !== current && n < current
+        const state = complete || n < current ? 'done' : n === current ? 'current' : 'todo'
+        // A submitted report: only step 1 (another day) can be opened; its readings cannot be changed.
+        const clickable = !!onGo && n !== current && n < current && (!complete || n === 1)
         return (
           <li key={n} className="pf-steps__item" data-state={state} aria-current={state === 'current' ? 'step' : undefined}>
             <span className="pf-steps__num" aria-hidden>

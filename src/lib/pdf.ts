@@ -3,7 +3,7 @@
 import { jsPDF } from 'jspdf'
 import { autoTable, type CellHookData, type RowInput } from 'jspdf-autotable'
 import i18n from '../i18n'
-import { formatDateTime } from './dates'
+import { formatDateTime, formatTime } from './dates'
 import { DRYER_LAYOUT, RICE_GROUPS, dryerLabel, hasSourceRow, readingSource, riceGroupLabel, riceShortLabel, shownSourceParams } from './masters'
 import { average, fmt, limitBook } from './quality'
 import type { DryerReport, Masters, RiceReading, RiceReport } from './types'
@@ -187,7 +187,7 @@ export async function exportRicePdf(report: RiceReport, masters: Masters): Promi
               return !src ? '' : src === 'mixed' ? t('sources.mixed') : src.join(', ')
             }),
           ]
-        : [r.time, ...params.map((p) => dash(r.values[p.key]))],
+        : [formatTime(r.time), ...params.map((p) => dash(r.values[p.key]))],
     )
     const avg = params.map((p) => dash(line.averages?.[p.key] ?? average(line.readings.map((r) => r.values[p.key]))))
     autoTable(doc, {
@@ -232,6 +232,19 @@ export async function exportRicePdf(report: RiceReport, masters: Masters): Promi
     })
     y = finalY(doc) + 9
   }
+  // Under the last mill: the average over every reading of every rice mill (when there is more than one).
+  if (lines.length > 1) {
+    const yielding = report.millYielding !== null && report.millYielding !== undefined ? ` · ${t('sheet.yieldingValue', { value: fmt(report.millYielding) })}` : ''
+    y = sectionTitle(doc, y, `${t('sheet.allMills')}${yielding}`)
+    autoTable(doc, {
+      ...baseTable,
+      startY: y,
+      head: [groupRow, subRow],
+      body: [],
+      foot: [[t('common.average'), ...params.map((p) => dash(report.millAverages?.[p.key]))]],
+    })
+    y = finalY(doc) + 9
+  }
   footer(doc, report.audit)
   doc.save(`Rice-analysis_${report.unitName.replace(/\s+/g, '-')}_${report.reportDate}_${report.shift}.pdf`)
 }
@@ -259,7 +272,7 @@ export async function exportDryerPdf(report: DryerReport, masters: Masters): Pro
       ...DRYER_LAYOUT.map((c) => {
         if (c.kind === 'number') return dash(row.values[c.key])
         const v = (row as unknown as Record<string, string | null>)[c.key]
-        return v ?? ''
+        return c.key === 'time' ? formatTime(v) : (v ?? '')
       }),
     ])
     const foot = [
@@ -290,6 +303,22 @@ export async function exportDryerPdf(report: DryerReport, masters: Masters): Pro
           data.cell.styles.fontStyle = 'bold'
         }
       },
+    })
+    y = finalY(doc) + 9
+  }
+  // Under the last line: the average over every batch of every dryer line (when there is more than one).
+  if (report.sections.length > 1) {
+    const defects = new Set(report.sections.map((s) => (s.defectLabel ?? '').trim().toLowerCase()))
+    const sharedDefect = defects.size === 1 ? report.sections[0].defectLabel : null
+    y = sectionTitle(doc, y, t('sheet.allDryers'))
+    autoTable(doc, {
+      ...baseTable,
+      startY: y,
+      styles: { ...baseTable.styles, fontSize: 7 },
+      head: [[t('cols.sno'), ...DRYER_LAYOUT.map((c) => (c.kind === 'number' ? dryerLabel(t, c.key, byKey.get(c.key)?.label ?? c.key, sharedDefect) : t(`cols.${c.key}` as never)))]],
+      body: [],
+      foot: [[t('common.average'), ...DRYER_LAYOUT.map((c) => (c.kind !== 'number' || byKey.get(c.key)?.averaged === false ? '' : dash(report.lineAverages?.[c.key])))]],
+      columnStyles: { 15: { halign: 'left', cellWidth: 30 } },
     })
     y = finalY(doc) + 9
   }

@@ -4,14 +4,14 @@ import * as Menu from '@radix-ui/react-dropdown-menu'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { SaveState } from '../lib/autosave'
-import { formatDateTime } from '../lib/dates'
+import { formatDateTime, formatTime } from '../lib/dates'
 import { lookupNames } from '../lib/masters'
 import type { Audit, Masters, ReportStatus } from '../lib/types'
 import { Icon } from './icons'
 import { ConfirmDialog, errorMessage, FlagChip, Spinner, Tip } from './ui'
 
 export function SaveIndicator({ state, onRetry }: { state: SaveState; onRetry: () => void }) {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   if (state.phase === 'idle') return null
   if (state.phase === 'saving')
     return (
@@ -23,7 +23,7 @@ export function SaveIndicator({ state, onRetry }: { state: SaveState; onRetry: (
     return (
       <span className="pf-save" data-phase="saved" role="status">
         <Icon.saved aria-hidden />
-        {t('entry.saved', { time: state.at ? new Intl.DateTimeFormat(i18n.language, { hour: '2-digit', minute: '2-digit' }).format(state.at) : '' })}
+        {t('entry.saved', { time: state.at ? formatTime(`${String(state.at.getHours()).padStart(2, '0')}:${String(state.at.getMinutes()).padStart(2, '0')}`) : '' })}
       </span>
     )
   if (state.phase === 'dirty')

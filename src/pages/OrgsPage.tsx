@@ -12,7 +12,7 @@ import { UserManager } from '../components/UserManager'
 import { Empty, errorMessage, Field, Modal, PageHeader, Skeleton, Spinner, Switch } from '../components/ui'
 import { api, apiIn } from '../lib/api'
 import { formatDate } from '../lib/dates'
-import { accept, checkLabel, checkPerson, checkUsername, fieldError, LABEL_CHARS, PERSON_CHARS, USERNAME_CHARS } from '../lib/validation'
+import { accept, checkLabel, checkPerson, checkUsername, fieldError, LABEL_CHARS, PERSON_CHARS, PERSON_MAX, USERNAME_CHARS, USERNAME_MAX } from '../lib/validation'
 import type { CreatedOrg, Organization } from '../lib/types'
 
 const ORGS_KEY = ['dev-orgs']
@@ -219,12 +219,12 @@ function AddOrgDialog({ onClose, onCreated }: { onClose: () => void; onCreated: 
             value={adminUsername}
             onChange={(e) => setAdminUsername((p) => accept(e.target.value.toLowerCase().trim(), p, USERNAME_CHARS))}
             required
-            maxLength={50}
+            maxLength={USERNAME_MAX}
             autoComplete="off"
           />
         </Field>
         <Field label={t('settings.fullName')} htmlFor="org-admin-name">
-          <input id="org-admin-name" className="pf-input" value={adminFullName} onChange={(e) => setAdminFullName((p) => accept(e.target.value, p, PERSON_CHARS))} required maxLength={100} />
+          <input id="org-admin-name" className="pf-input" value={adminFullName} onChange={(e) => setAdminFullName((p) => accept(e.target.value, p, PERSON_CHARS))} required maxLength={PERSON_MAX} />
         </Field>
         {error && (
           <p className="pf-field__error" role="alert">

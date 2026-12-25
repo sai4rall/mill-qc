@@ -8,8 +8,8 @@ import { toast } from './toast'
 import { errorMessage, Field, Modal, Segmented, Spinner, Switch } from './ui'
 import { api } from '../lib/api'
 import { mastersKey } from '../lib/masters'
-import { allowWholeNumber, checkCode, checkLabel, CODE_CHARS, fieldError, LABEL_CHARS } from '../lib/validation'
-import type { Line, Masters, ReportType, Unit } from '../lib/types'
+import { allowWholeNumber, checkCode, checkLabel, CODE_CHARS, fieldError, LABEL_CHARS, LINE_CODE_MAX } from '../lib/validation'
+import type { Line, Lookup, LookupKind, Masters, ReportType, Unit } from '../lib/types'
 
 function useMastersUpdate() {
   const queryClient = useQueryClient()
@@ -113,14 +113,24 @@ export function LinesTab({ masters, t }: { masters: Masters; t: TFunction }) {
           </tbody>
         </table>
       </div>
-      {draft && <LineDialog draft={draft} units={masters.units} onClose={() => setDraft(null)} t={t} />}
+      {draft && <LineDialog draft={draft} units={masters.units} lookups={masters.lookups} onClose={() => setDraft(null)} t={t} />}
     </section>
   )
 }
 
-function LineDialog({ draft: initial, units, onClose, t }: { draft: LineDraft; units: Unit[]; onClose: () => void; t: TFunction }) {
+/** The switched-on names of a list, plus the line's own value when it is not among them (set up before the lists, or switched off). */
+function choices(lookups: Lookup[], kind: LookupKind, current: string) {
+  const names = lookups.filter((l) => l.kind === kind && l.active).map((l) => l.name)
+  return current && !names.includes(current) ? [current, ...names] : names
+}
+
+function LineDialog({ draft: initial, units, lookups, onClose, t }: { draft: LineDraft; units: Unit[]; lookups: Lookup[]; onClose: () => void; t: TFunction }) {
   const update = useMastersUpdate()
   const [d, setD] = useState(initial)
+  const processKind: LookupKind = d.lineType === 'RICE' ? 'RICE_PROCESS' : 'DRYER_PROCESS'
+  const processes = choices(lookups, processKind, d.lineType === initial.lineType ? initial.processLabel : '')
+  const varieties = choices(lookups, 'VARIETY', initial.defaultVariety)
+  const outOfList = (value: string, kind: LookupKind) => !!value && !lookups.some((l) => l.kind === kind && l.active && l.name === value)
   const [error, setError] = useState<string | null>(null)
   const save = useMutation({
     mutationFn: () => {
@@ -168,15 +178,13 @@ function LineDialog({ draft: initial, units, onClose, t }: { draft: LineDraft; u
           e.preventDefault()
           const problem =
             fieldError(t('settings.code'), checkCode(d.code, t)) ??
-            fieldError(t('settings.process'), checkLabel(d.processLabel, t, 50, false)) ??
-            fieldError(t('settings.defaultVariety'), checkLabel(d.defaultVariety, t, 30, false)) ??
             fieldError(t('settings.defectLabel'), checkLabel(d.defectLabel, t, 20, false))
           setError(problem)
           if (!problem) save.mutate()
         }}
       >
         <Field label={t('settings.code')} htmlFor="ln-code">
-          <input id="ln-code" className="pf-input" required maxLength={20} value={d.code} onChange={(e) => CODE_CHARS.test(e.target.value.toUpperCase()) && setD({ ...d, code: e.target.value.toUpperCase() })} autoFocus />
+          <input id="ln-code" className="pf-input" required maxLength={LINE_CODE_MAX} value={d.code} onChange={(e) => CODE_CHARS.test(e.target.value.toUpperCase()) && setD({ ...d, code: e.target.value.toUpperCase() })} autoFocus />
         </Field>
         <div className="pf-field">
           <span className="pf-field__label">{t('settings.type')}</span>
@@ -184,18 +192,32 @@ function LineDialog({ draft: initial, units, onClose, t }: { draft: LineDraft; u
             label={t('settings.type')}
             value={d.lineType}
             disabled={!!d.id}
-            onChange={(v) => setD({ ...d, lineType: v })}
+            onChange={(v) => setD({ ...d, lineType: v, processLabel: '' })}
             options={[
               { value: 'RICE', label: t('reports.rice'), icon: Icon.rice },
               { value: 'DRYER', label: t('reports.paraboil'), icon: Icon.paraboil },
             ]}
           />
         </div>
-        <Field label={t('settings.process')} htmlFor="ln-process">
-          <input id="ln-process" className="pf-input" maxLength={50} value={d.processLabel} onChange={(e) => LABEL_CHARS.test(e.target.value) && setD({ ...d, processLabel: e.target.value })} />
+        <Field label={t('settings.process')} htmlFor="ln-process" hint={processes.length === 0 ? t('settings.noProcesses') : undefined}>
+          <select id="ln-process" className="pf-select" value={d.processLabel} onChange={(e) => setD({ ...d, processLabel: e.target.value })}>
+            <option value="">{t('settings.chooseOne')}</option>
+            {processes.map((name) => (
+              <option key={name} value={name}>
+                {outOfList(name, processKind) ? `${name} ${t('settings.notInList')}` : name}
+              </option>
+            ))}
+          </select>
         </Field>
-        <Field label={t('settings.defaultVariety')} htmlFor="ln-variety">
-          <input id="ln-variety" className="pf-input" maxLength={30} value={d.defaultVariety} onChange={(e) => LABEL_CHARS.test(e.target.value) && setD({ ...d, defaultVariety: e.target.value })} />
+        <Field label={t('settings.defaultVariety')} htmlFor="ln-variety" hint={varieties.length === 0 ? t('settings.noVarieties') : undefined}>
+          <select id="ln-variety" className="pf-select" value={d.defaultVariety} onChange={(e) => setD({ ...d, defaultVariety: e.target.value })}>
+            <option value="">{t('settings.chooseOne')}</option>
+            {varieties.map((name) => (
+              <option key={name} value={name}>
+                {outOfList(name, 'VARIETY') ? `${name} ${t('settings.notInList')}` : name}
+              </option>
+            ))}
+          </select>
         </Field>
         {d.lineType === 'DRYER' && (
           <Field label={t('settings.defectLabel')} hint={t('settings.defectHint')} htmlFor="ln-defect">

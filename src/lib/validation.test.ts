@@ -42,6 +42,8 @@ describe('text fields', () => {
     expect(checkLabel('', t, 30)).toBe('validation.required')
     expect(checkCode('RM-1', t)).toBeNull()
     expect(checkCode('RM 1', t)).toBe('validation.code')
+    expect(checkCode('DRY-10AB', t)).toBeNull() // 8 characters
+    expect(checkCode('MMMMMM33M', t)).toBe('validation.max') // 9: too long for the buttons and headers
     expect(NUMBERING_CHARS.test('3, 4 & 5')).toBe(true)
     expect(NUMBERING_CHARS.test('3;4')).toBe(false)
     expect(FREE_TEXT_CHARS.test('Moisture high; re-dried.')).toBe(true)
@@ -50,6 +52,11 @@ describe('text fields', () => {
   it('usernames and passwords', () => {
     expect(checkUsername('lab.ravi', t)).toBeNull()
     expect(checkUsername('Lab Ravi', t)).toBe('validation.username')
+    expect(checkUsername('a'.repeat(20), t)).toBeNull() // 3 to 20 characters
+    expect(checkUsername('a'.repeat(21), t)).toBe('validation.username')
+    expect(checkUsername('ab', t)).toBe('validation.username')
+    expect(checkPerson('A'.repeat(50), t)).toBeNull() // full name: at most 50
+    expect(checkPerson('A'.repeat(51), t)).toBe('validation.length')
     expect(validateNewPassword('short1', '', t)).toBe('validation.passwordLength')
     expect(validateNewPassword('longpassword', '', t)).toBe('validation.passwordMix')
     expect(validateNewPassword('Same@1234', 'Same@1234', t)).toBe('validation.passwordSame')
@@ -59,7 +66,12 @@ describe('text fields', () => {
 
 describe('truck numbers', () => {
   it('take plate-style numbers, with or without spaces and dashes', () => {
-    for (const ok of ['AP 39 TA 1234', 'AP39TA1234', 'ts-07-ub-4321', '22 BH 1234 AA']) expect(checkTruck(ok, t)).toBeNull()
+    for (const ok of ['AP 39 TA 1234', 'AP39TA1234', 'ts-07-ub-4321', '22 BH 1234 AA', 'DL 3C AB 1234', 'TG 09 A 7', 'RJ 14 5678', 'KA 01 AB 0012'])
+      expect(checkTruck(ok, t)).toBeNull()
+  })
+  it('refuse numbers that are no registration number', () => {
+    for (const bad of ['1234', 'ABC1', 'AAAA1', 'XX 39 TA 1234', 'AP TA 1234', 'AP 39 TAXY 1234', 'AP 39 TA 12345', 'AP 39 TA 0000', 'AP 123 TA 1234', '22 BH 1234', '22 BH 0000 AA', 'AP39TA1234X'])
+      expect(checkTruck(bad, t), bad).toBe('validation.truck')
   })
   it('refuse symbols, too short or long, or no digits', () => {
     expect(TRUCK_CHARS.test('AP@39')).toBe(false)

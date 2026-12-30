@@ -6,6 +6,7 @@ import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../auth/auth'
 import { LANGUAGES } from '../i18n'
 import type { Lang } from '../lib/types'
+import { versionLabel } from '../version'
 import { Icon } from './icons'
 import { PasswordForm } from './PasswordForm'
 import { Modal, Segmented, Skeleton } from './ui'
@@ -218,6 +219,7 @@ export function AppShell() {
               <LanguageSwitch />
             </div>
             <UserMenu onChangePassword={() => setPassword(true)} />
+            <div className="pf-nav__version">{versionLabel()}</div>
           </div>
         </nav>
       </aside>

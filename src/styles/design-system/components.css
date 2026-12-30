@@ -765,6 +765,8 @@ input[type="date"].pf-input::-webkit-calendar-picker-indicator { cursor: pointer
 }
 .pf-nav__spacer { flex: 1 1 auto; }
 .pf-nav__footer { display: flex; flex-direction: column; gap: var(--pf-space-3); padding-top: var(--pf-space-3); border-top: 1px solid var(--pf-nav-line); }
+/* Which build is running (src/version.ts). */
+.pf-nav__version { font-size: 0.6875rem; line-height: 1; color: var(--pf-nav-ink-muted); opacity: 0.75; text-align: center; font-variant-numeric: tabular-nums; }
 
 /* Controls placed on the navigation colour. */
 .pf-nav .pf-seg { background: rgb(0 0 0 / 0.18); border-color: var(--pf-nav-line); }
@@ -859,6 +861,7 @@ input[type="date"].pf-input::-webkit-calendar-picker-indicator { cursor: pointer
   .pf-shell[data-nav="top"] .pf-nav__footer { flex-direction: row; align-items: center; gap: var(--pf-space-2); padding: 0; border: 0; }
   .pf-shell[data-nav="top"] .pf-nav__user { width: auto; padding: 4px; }
   .pf-shell[data-nav="top"] .pf-nav__user-text { display: none; }
+  .pf-shell[data-nav="top"] .pf-nav__version { display: none; }
 }
 
 /* Tablet and phone: a drawer. */

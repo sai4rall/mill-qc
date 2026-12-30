@@ -1,37 +1,47 @@
-# The web app: nginx serving the built React files and passing /api to the backend Service. It deploys and runs on
-# its own: until the backend is there, the pages load and /api answers 502. __IMAGE__ is replaced by the Jenkinsfile.
+# The web app (qc-ui): nginx serving the built React files and passing /api to the backend Service. It deploys and runs
+# on its own: until the backend is there, the pages load and /api answers 502. The Jenkinsfile replaces __IMAGE__ with
+# the image it has just pushed and __VERSION__ with its tag (e.g. 1.0.0-42-abc1234; "kubectl -n mill-qc get pods
+# -L app.kubernetes.io/version"). The running version is also at http://<server>:30088/version.json.
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: web-config
+  name: qc-ui-config
   namespace: mill-qc
 data:
-  # Where nginx sends /api: scheme, host and port only, no path. Default: the backend Service of this cluster.
+  # Where nginx sends /api: scheme, host and port only, no path. Default: the qc-backend Service of this cluster.
   # Applied by every build of this repository (a change here reaches the pods with the next build).
-  BACKEND_URL: "http://backend.mill-qc.svc.cluster.local:3002"
+  BACKEND_URL: "http://qc-backend.mill-qc.svc.cluster.local:3002"
 ---
 apiVersion: v1
 kind: Service
 metadata:
-  name: web
+  name: qc-ui
   namespace: mill-qc
+  labels:
+    app: qc-ui
+    app.kubernetes.io/name: qc-ui
+    app.kubernetes.io/part-of: mill-qc
 spec:
   type: NodePort
   # Keeps the visitor's real address (shown in the activity log as the sign-in address).
   externalTrafficPolicy: Local
   selector:
-    app: web
+    app: qc-ui
   ports:
     - port: 80
       targetPort: 80
-      # Open http://<server address>:30088 (allow this port in the EC2 security group).
+      # Open http://192.168.0.247:30088.
       nodePort: 30088
 ---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: web
+  name: qc-ui
   namespace: mill-qc
+  labels:
+    app: qc-ui
+    app.kubernetes.io/name: qc-ui
+    app.kubernetes.io/part-of: mill-qc
 spec:
   replicas: 2
   revisionHistoryLimit: 5
@@ -42,14 +52,31 @@ spec:
       maxUnavailable: 0
   selector:
     matchLabels:
-      app: web
+      app: qc-ui
   template:
     metadata:
       labels:
-        app: web
+        app: qc-ui
+        app.kubernetes.io/name: qc-ui
+        app.kubernetes.io/part-of: mill-qc
+        app.kubernetes.io/version: "__VERSION__"
     spec:
+      # The log folder on the node is created by Kubernetes as root; nginx workers (user nginx, 101) write the files.
+      initContainers:
+        - name: log-dir
+          image: busybox:1.36
+          command: ["sh", "-c", "chown 101:101 /var/log/qc && chmod 0755 /var/log/qc"]
+          securityContext:
+            runAsUser: 0
+          volumeMounts:
+            - name: logs
+              mountPath: /var/log/qc
+      volumes:
+        - name: logs
+          persistentVolumeClaim:
+            claimName: qc-ui-logs
       containers:
-        - name: web
+        - name: qc-ui
           image: __IMAGE__
           ports:
             - containerPort: 80
@@ -58,8 +85,12 @@ spec:
             - name: BACKEND_URL
               valueFrom:
                 configMapKeyRef:
-                  name: web-config
+                  name: qc-ui-config
                   key: BACKEND_URL
+          # JSON access log (nginx.conf): /var/log/mill-qc/qc-ui/<pod>-access-<day>.log on the node, and stdout.
+          volumeMounts:
+            - name: logs
+              mountPath: /var/log/qc
           readinessProbe:
             httpGet:
               path: /
@@ -78,3 +109,72 @@ spec:
               memory: 128Mi
           securityContext:
             allowPrivilegeEscalation: false
+---
+# Access-log files on the node's own disk: /var/log/mill-qc/qc-ui — point Filebeat at /var/log/mill-qc/qc-ui/*.log for
+# Kibana. hostPath = the disk of the node the pod runs on (on the single node 192.168.0.247: that machine; with several
+# nodes, pin the pods to one node with a nodeSelector or use network storage).
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: qc-ui-logs
+  labels:
+    app.kubernetes.io/part-of: mill-qc
+spec:
+  capacity:
+    storage: 5Gi
+  # Both pods write here (each to its own file named after the pod).
+  accessModes: ["ReadWriteOnce"]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef:
+    namespace: mill-qc
+    name: qc-ui-logs
+  hostPath:
+    path: /var/log/mill-qc/qc-ui
+    type: DirectoryOrCreate
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: qc-ui-logs
+  namespace: mill-qc
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: ""
+  volumeName: qc-ui-logs
+  resources:
+    requests:
+      storage: 5Gi
+---
+# Every night: delete access-log files older than 30 days (nginx starts a new file each day).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: qc-ui-log-cleanup
+  namespace: mill-qc
+spec:
+  schedule: "45 2 * * *"
+  timeZone: "Asia/Kolkata"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: cleanup
+              image: busybox:1.36
+              command: ["sh", "-c", "find /var/log/qc -type f -mtime +30 -print -delete"]
+              securityContext:
+                runAsUser: 101
+                runAsGroup: 101
+                allowPrivilegeEscalation: false
+              volumeMounts:
+                - name: logs
+                  mountPath: /var/log/qc
+          volumes:
+            - name: logs
+              persistentVolumeClaim:
+                claimName: qc-ui-logs
